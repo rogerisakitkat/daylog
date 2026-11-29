@@ -191,7 +191,7 @@ body.fixing, body.fixing header { background: #fbf0c4; }           /* pale yello
 
 /* My usual ones (025; approved mockup round 3, picture 6, and increment 025's pictures 1 to 6) */
 body.usualsopen #heads, body.usualsopen #fixbanner { display: none !important; }
-body.usualsopen main > :not(#sc-Usuals):not(#status):not(#error) { display: none !important; }
+body.usualsopen main > :not(#sc-Usuals):not(#status):not(#error):not(#listask) { display: none !important; }
 .mubtn { margin-top: 8px; }
 .usuals { padding-bottom: 10px; }
 .mubar { display: flex; align-items: center; gap: 14px; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 12px; }
@@ -242,7 +242,7 @@ body.usualsopen main > :not(#sc-Usuals):not(#status):not(#error) { display: none
 
 /* The Workout screen (028; increment 028's drawings 1 to 6) */
 body.wkopen #heads, body.wkopen #fixbanner { display: none !important; }
-body.wkopen main > :not(#sc-Workout):not(#status):not(#error) { display: none !important; }
+body.wkopen main > :not(#sc-Workout):not(#status):not(#error):not(#listask) { display: none !important; }
 #runbox { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 #runbox #running { flex: 1; min-width: 0; overflow-wrap: anywhere; }     /* 035-2 (AL F4): a long routine name wraps */
 #runbox .btn { flex: none; }
@@ -312,3 +312,30 @@ body.wkopen main > :not(#sc-Workout):not(#status):not(#error) { display: none !i
 .wkset.on { background: var(--accent); color: #fff; }
 #wknow #wkstop { margin-top: 8px; }
 .wkstartj { flex: none; padding: 9px 14px; font-size: 15px; }
+
+/* The exercise list (increment 040; sketches 1, 5 and 6 of 2026-11-29): its groups of rows in My usual ones, the ticks
+   of one exercise, and the box that asks before a scanned list is added */
+.xhint { margin: -2px 12px 8px; font-size: 13px; color: var(--muted); }
+.xgrp { margin: 0 12px 10px; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.xrow { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.xrow:first-child { border-top: 0; }
+.xrow .tx { flex: 1; min-width: 0; }
+.xrow .nm { font-weight: 700; font-size: 15.5px; overflow-wrap: anywhere; }
+.xrow .bx { font-size: 13.5px; color: var(--muted); margin-top: 1px; }
+.muxchg { flex: none; background: none; border: 0; color: var(--accent); font-weight: 600; font-size: 14px; padding: 8px 0 8px 10px; }
+.xtick { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: #fff; border: 0; border-top: 1px solid var(--line); padding: 10px 12px; font: inherit; color: var(--ink); }
+.xtick:first-child { border-top: 0; }
+.xtick .cb { width: 22px; height: 22px; border: 2px solid var(--accent); border-radius: 6px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 14px; background: #fff; }
+.xtick.on .cb { background: var(--accent); }
+.xtick .tx { flex: 1; min-width: 0; }
+.xtick .nm { display: block; font-weight: 500; font-size: 15.5px; color: #4a5058; }
+.xtick.on .nm { font-weight: 700; color: var(--ink); }
+.xtick .bx { display: block; font-size: 13px; color: var(--muted); margin-top: 1px; }
+.fixaway.ask { margin-top: 10px; }
+.fixaway.ask b { font-size: 16.5px; }
+.asknames { margin: 8px 0 12px; font-size: 14px; color: #33393f; line-height: 1.45; overflow-wrap: anywhere; }
+.askmore { margin: -6px 0 12px; font-size: 13px; color: var(--muted); }
+.askbtns { display: flex; gap: 10px; }
+.askbtns button { flex: 1; text-align: center; padding: 11px; font-size: 15.5px; }
+.askbtns .go { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 10px; font-weight: 700; }
+#muxsave, #muxstop, #muxgone, #muxask, .usuals .munote { overflow-wrap: anywhere; }

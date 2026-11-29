@@ -217,7 +217,7 @@
  * the last time, emptying the others (G032-2, G032-3); a change of kind keeps the boxes the new kind also has. Band colors
  * used before are offered newest first; a color reads in small letters followed by "band" (G032-4); how long reads
  * "1 min 30 sec" (G032-5). Each move records the time Add this move is tapped (t, HH:MM), kept when it is changed (G032-6);
- * it reads first on the Workout screen ("1:10 PM · 2 × 20 · green band") and in the Moves column ("1:10 PM Clamshells,
+ * it reads first on the Workout screen ("1:10 PM · 2 × 20 · green band") and in the Moves column ("1:10 PM Heel slides,
  * 2 × 20, green band"; D260). The copy for the app carries the kind's name, bandColor, howLongMinutes, howLongSeconds and
  * time. Page 031-2 (the way back) leaves out a PT move it reads (its kinds do not include PT) and the times and colors.
  */
@@ -289,7 +289,12 @@
 // 038-2 (Agent AO): Undo of an end brings the running move back running (F1, F2); every started move with no end gets the
 // workout's end (F2); a finished move with its sets changed up stays finished (F3); held sets stopped early (F4); plain set
 // numbers (F5); a box not done never shows a tick (F6); a tap shield after Start.
-var PAGE_VERSION = '038-2';
+// 040 (R139, R146; D316, D317, D320, D322): his exercise list. My usual ones gets a part "Exercises": every exercise with
+// the boxes it shows in a workout, Change, "+ Add an exercise" and Stop using. The list is kept on the phone under
+// "exercises" and arrives by one scan of a picture (a link starting "#list="); nothing is added until "Add them", and an
+// exercise already there, by ID or by name, is left as it is. Every version goes to the sheet's Exercises tab as kind
+// "exercise", laid out like his spreadsheet. Workout and Workout routines are unchanged. Pages before 040 ignore the list.
+var PAGE_VERSION = '040-3';
 var SCREENS = ['Morning', 'Intraday', 'Evening'];
 var SCORE_ROWS = ['Mind', 'Body', 'Balance'];
 var MORNING_SCORES = [{ label: 'Quality', key: 'Sleep quality' }, { label: 'Amount', key: 'Sleep amount' }];
@@ -688,6 +693,8 @@ var state = {
   interacted: false,
   reloadWhenHidden: false,
   linkNote: '',
+  ex: null,                       // his exercise list as this page last read it (040): { read, ok, value, known }
+  listAsk: null,                  // an exercise list from a scanned picture, waiting for "Add them" or "No" (040)
   loaded: false,
   saving: false,
   done: { Morning: false, Evening: false },
@@ -1362,7 +1369,7 @@ function kindOk(k, v) {
 // this page's own still waiting to be written goes first, compared as always.
 function catchUp() {
   if (!state.loaded || state.noStorage) return Promise.resolve();
-  return catchUpUsuals().then(catchUpRoutines).then(catchUpKept);     // routines too (034-2, AK F1)
+  return catchUpUsuals().then(catchUpRoutines).then(catchUpExercises).then(catchUpKept);     // routines too (034-2, AK F1); exercises (040)
 }
 // Another open copy may have changed the usual ones (025): taken before the half-filled screens, so a pick renamed
 // there is found under its new name.
@@ -2680,8 +2687,8 @@ function moveParts(m) {
   }
   return p;
 }
-// In the sheet and today's list: "Clamshells, 3 × 20, each side", one move per line (G35, G028-8).
-// Since 032 the time it was added comes first: "1:10 PM Clamshells, 3 × 20, each side" (D260); a move without one, as before.
+// In the sheet and today's list: "Heel slides, 3 × 20, each side", one move per line (G35, G028-8).
+// Since 032 the time it was added comes first: "1:10 PM Heel slides, 3 × 20, each side" (D260); a move without one, as before.
 function moveText(m) { var p = moveParts(m); return (hmOk(m.t) ? timeSpan(m, false) + ' ' : '') + m.name + (p.length ? ', ' + p.join(', ') : '') + (m.s === true && !hmOk(m.e) ? ' (not stopped)' : ''); }
 // A move's time (038): "7:15 PM to 7:18 PM" once it has an end in another minute; running, "started 7:15 PM, running".
 function timeSpan(m, running) {
@@ -3034,7 +3041,7 @@ function drawWkEdit(sc, add, ed, moves) {
       add(bx, 'label', 'wklbl', 'Move').setAttribute('for', 'wkname');
       var nm = add(bx, 'input', 'wkname');
       nm.id = 'wkname'; nm.type = 'text'; nm.autocomplete = 'off'; nm.maxLength = MOVE_NAME_MAX;
-      nm.placeholder = mk0.k === 'w' ? 'Name, like Squats' : (mk0.k === 's' ? 'Name, like Hip stretch' : (mk0.k === 'p' ? 'Name, like Clamshells' : 'Name, like Rower'));     // made-up examples
+      nm.placeholder = mk0.k === 'w' ? 'Name, like Squats' : (mk0.k === 's' ? 'Name, like Hip stretch' : (mk0.k === 'p' ? 'Name, like Heel slides' : 'Name, like Rower'));     // made-up examples
       nm.value = ed.name;
     }
     var grid = function (boxes) {
@@ -4137,6 +4144,7 @@ function openUsuals(kind) {
   render();
   window.scrollTo(0, 0);
   loadRoutines().then(function () { if (state.mu && state.mu.view === 'list') muRedraw(null); });     // 034
+  loadExercises().then(function () { if (state.mu && state.mu.view === 'list') muRedraw(null); });    // 040
 }
 function closeUsuals() {
   var from = state.mu ? state.mu.from : null;
@@ -4178,8 +4186,10 @@ function renderUsuals() {
   var back = add(bar, 'button', 'muback', m.view === 'list' ? '‹ Back' : '‹ My usual ones');
   back.type = 'button'; back.id = 'muback';
   var ttl = m.view === 'list' ? 'My usual ones' : m.view === 'redit' ? (m.id ? 'Change ' + m.origName : 'New routine') :
+            m.view === 'xedit' ? (m.id ? 'Change an exercise' : 'New exercise') :
             (m.id ? 'Change ' + m.origName : (m.kind === 'Shake' ? 'New shake' : 'New medicine set'));
   if (m.view === 'redit') locked = routinesLocked();     // 034: the usual ones' state does not stop routines
+  if (m.view === 'xedit') locked = exercisesLocked();    // 040: nor exercises
   add(bar, 'span', 'muttl', ttl).id = 'muttl';
   if (m.note) { var n = add(sc, 'div', 'munote' + (m.bad ? ' bad' : ''), m.note); n.id = 'munote'; }
   if (locked) { var l = add(sc, 'div', 'munote bad', locked); l.id = 'mulocked'; }
@@ -4222,10 +4232,33 @@ function renderUsuals() {
       var ar0 = add(sc, 'button', 'muadd', '+ Add a routine');
       ar0.type = 'button'; ar0.id = 'muadd-Routine';
     }
+    // Exercises (040, sketch 1): his own list, in the groups it arrived in; one added on the phone comes last
+    add(sc, 'h3', '', 'Exercises');
+    var xl = exercisesLocked();
+    if (xl) { var xlx = add(sc, 'div', state.ex ? 'munote bad' : 'ucard none', xl); xlx.id = 'muxlocked'; }
+    else {
+      var xs = state.ex.value.list;
+      if (!xs.length) add(sc, 'div', 'ucard none', 'No exercises yet.');
+      else add(sc, 'div', 'xhint', 'Under each name: the boxes it shows in a workout.');
+      var xgrp = null, xlast = null;
+      xs.forEach(function (x) {
+        if (xgrp === null || x.g !== xlast) { xgrp = add(sc, 'div', 'xgrp'); xlast = x.g; }
+        var row = add(xgrp, 'div', 'xrow');
+        row.setAttribute('data-id', x.id);
+        var tx = add(row, 'div', 'tx');
+        add(tx, 'div', 'nm', x.name);
+        add(tx, 'div', 'bx', exerciseBoxes(x));
+        var cx = add(row, 'button', 'muxchg', 'Change');
+        cx.type = 'button'; cx.setAttribute('data-id', x.id);
+      });
+      var ax = add(sc, 'button', 'muadd', '+ Add an exercise');
+      ax.type = 'button'; ax.id = 'muadd-Exercise';
+    }
     add(sc, 'div', 'hint', 'A change counts from now on. Entries already saved keep what they recorded.').style.marginTop = '12px';
     return;
   }
   if (m.view === 'redit') { drawRoutineEdit(sc, add, m, locked); return; }     // 034
+  if (m.view === 'xedit') { drawExerciseEdit(sc, add, m, locked); return; }    // 040
   // Change or New
   var kind = m.kind;
   add(sc, 'h3', '').appendChild(document.createTextNode('Name'));
@@ -4309,6 +4342,9 @@ function wireUsuals() {
     if (m.view === 'list' && t.classList.contains('murchg')) { openRoutineEdit(t.getAttribute('data-id')); return; }     // 034
     if (m.view === 'list' && t.id === 'muadd-Routine') { openRoutineEdit(null); return; }
     if (m.view === 'redit') { routineTap(t); return; }
+    if (m.view === 'list' && t.classList.contains('muxchg')) { openExerciseEdit(t.getAttribute('data-id')); return; }     // 040
+    if (m.view === 'list' && t.id === 'muadd-Exercise') { openExerciseEdit(null); return; }
+    if (m.view === 'xedit') { exerciseTap(t); return; }
     if (m.view === 'list') {
       if (usualsLocked()) return;
       if (t.classList.contains('muchg')) { openUsualEdit(t.getAttribute('data-kind'), t.getAttribute('data-id')); return; }
@@ -4342,6 +4378,7 @@ function wireUsuals() {
       else if (t.id === 'murmname' && m.box && m.box.mode === 'add') m.box.name = t.value;
       return;
     }
+    if (m.view === 'xedit') { if (t.id === 'muxname') { m.name = t.value; muxReads(); } return; }     // 040
     if (m.view !== 'edit') return;
     if (t.id === 'muname') { m.name = t.value; return; }
     var row = t.closest ? t.closest('.murow') : null;
@@ -4524,7 +4561,7 @@ function afterUsualsChanged(byOther) {
 // His routines (R128, D276 to D280): kv "routines" { list: [r], removed: [r] }, r = { id, version, name, moves: [{ k, name }],
 // savedAt }. A key of its own, so pages before 034 never read or rewrite it. A routine keeps each move's name and kind only
 // (D276); its moves keep the order added (D278). Sent to the Usual ones tab as Kind "Workout routine", Contents one move per
-// line ("Clamshells, PT"), at each version, like the usual ones (G034-6).
+// line ("Heel slides, PT"), at each version, like the usual ones (G034-6).
 var ROUTINES_MAX = 100;
 var ROUTINE_ID = /^routine-[a-z0-9]{12}$/;
 var OTHER_COPY_ROUTINES = 'Your routines were changed in another open copy of the day log just now, so this shows the latest. ' +
@@ -4949,6 +4986,459 @@ function rtSeedDone() {
   if (rtSeedAgain) { rtSeedAgain = false; seedRoutines(); }
 }
 
+// ------------------------------------------------------------------ the exercise list (040; R139, R146; D316, D317, D320, D322)
+//
+// His own list of exercises, each with the boxes it shows in a workout. Kept on the phone under "exercises"
+// { list, removed } as the routines are, each exercise { id, version, name, g, sr, min, lb, lvl, each, bike, n, savedAt }:
+// g is the group it is drawn in (0 for one added on the phone, drawn last), sr to bike say which boxes it has (Sets and
+// Reps, Minutes, Lbs, Level, each side, on the bike), and n holds the numbers it starts with as text ({ sets, reps, min,
+// lb, lvl }, empty when none). The list arrives by one scan of a picture (listFromAddress, listArrived) or one at a time
+// in My usual ones. Every version is copied to the sheet's Exercises tab once per kind of link (seedExercises). Nothing
+// else on the page uses the list yet (D322: the workout screen is a later step).
+var EXERCISES_MAX = 200;
+var EXERCISE_ID = /^exercise-[a-z0-9]{12}$/;
+var EXERCISE_KEYS = ['sr', 'min', 'lb', 'lvl', 'each', 'bike'];
+var EXERCISE_NUMS = ['sets', 'reps', 'min', 'lb', 'lvl'];
+var EXERCISE_NUM_OK = /^[0-9:.]{0,8}$/;
+var OTHER_COPY_EXERCISES = 'Your exercises were changed in another open copy of the day log just now, so this shows the latest. ' +
+                           'If a change of yours is missing, make it again. ' + CLOSE_OTHER;
+var EXERCISES_UNREAD = 'Your exercises could not be read on this phone just now, so they can’t be shown or changed. Close the page and open it again; if this stays, tell Claude.';
+function exerciseOk(x) {
+  return isObj(x) && typeof x.id === 'string' && EXERCISE_ID.test(x.id) && isNum(x.version) && x.version === Math.floor(x.version) &&
+         x.version >= 1 && x.version <= USUAL_VERSION_MAX && typeof x.name === 'string' && x.name.length >= 1 && x.name.length <= USUAL_NAME_TYPED_MAX + 20 &&
+         isNum(x.g) && x.g === Math.floor(x.g) && x.g >= 0 && x.g <= 99 &&
+         EXERCISE_KEYS.every(function (k) { return typeof x[k] === 'boolean'; }) && (x.sr || x.min || x.lb || x.lvl) &&
+         isObj(x.n) && EXERCISE_NUMS.every(function (k) { return typeof x.n[k] === 'string' && EXERCISE_NUM_OK.test(x.n[k]); }) &&
+         noneOr(x.savedAt, function (t) { return typeof t === 'string'; });
+}
+function exercisesOk(v) {
+  if (!(isObj(v) && Array.isArray(v.list) && v.list.length <= EXERCISES_MAX && v.list.every(exerciseOk) &&
+        noneOr(v.removed, function (rm) { return Array.isArray(rm) && rm.length <= REMOVED_MAX && rm.every(exerciseOk); }))) return false;
+  var ids = {};                                                     // one ID once, a name with something in it
+  return v.list.every(function (x) { if (ids[x.id] || !cleanTyped(x.name)) return false; ids[x.id] = true; return true; });
+}
+// "Sets · Reps · each side": the boxes an exercise shows, as its row in My usual ones reads (sketch 1).
+function exerciseBoxes(x) {
+  var p = [];
+  if (x.sr) { p.push('Sets'); p.push('Reps'); }
+  if (x.min) p.push('Minutes');
+  if (x.lb) p.push('Lbs');
+  if (x.lvl) p.push('Level');
+  if (x.each) p.push('each side');
+  if (x.bike) p.push('on the bike');
+  return p.join(' · ');
+}
+// "[Sets] × [Reps]  each side": how its row will read in a workout (sketch 5).
+function exerciseReads(x) {
+  var p = [];
+  if (x.sr) p.push('[Sets] × [Reps]');
+  if (x.min) p.push('[Minutes]');
+  if (x.lb) p.push('[Lbs]');
+  if (x.lvl) p.push('[Level]');
+  if (!p.length) return '';
+  if (x.each) p.push('each side');
+  if (x.bike) p.push('☐ on the bike');
+  return p.join(' \u00a0 ');
+}
+// One exercise as the Exercises tab holds it, laid out like his spreadsheet (R146, sketch 7): a box it has holds the
+// number it starts with (0, or 0:00 for Minutes, when there is none yet), a box it does not have reads N/A, and Each
+// side and Bike read Yes or N/A.
+function exerciseFields(x, stamp) {
+  var num = function (on, v, none) { return on ? (v || none) : 'N/A'; };
+  return { 'Exercise': x.name, 'Sets': num(x.sr, x.n.sets, '0'), 'Reps': num(x.sr, x.n.reps, '0'), 'Minutes': num(x.min, x.n.min, '0:00'),
+           'Each side': x.each ? 'Yes' : 'N/A', 'Lbs': num(x.lb, x.n.lb, '0'), 'Bike': x.bike ? 'Yes' : 'N/A', 'Level': num(x.lvl, x.n.lvl, '0'),
+           'Saved at': typeof x.savedAt === 'string' && x.savedAt ? x.savedAt : stamp };
+}
+function exRead(v) {
+  var ok = v === undefined || exercisesOk(v);
+  return { read: true, ok: ok, value: v === undefined ? { list: [], removed: [] } : (ok ? clone(v) : null), known: stable(v) };
+}
+function loadExercises() {
+  return DL.get('kv', 'exercises').then(function (v) { state.ex = exRead(v); },
+                                        function () { state.ex = { read: false, ok: false, value: null, known: null }; });
+}
+// Another open copy may have changed the exercises: read again; an open list is drawn again, and an exercise being
+// changed goes back to the list, saying so (as the routines do).
+function catchUpExercises() {
+  if (!state.ex || muBusy || state.noStorage) return Promise.resolve();
+  return DL.get('kv', 'exercises').then(function (v) {
+    if (muBusy || !state.ex || stable(v) === state.ex.known) return;
+    state.ex = exRead(v);
+    if (state.mu && state.mu.view === 'xedit') { muList(OTHER_COPY_EXERCISES, true); render(); window.scrollTo(0, 0); }
+    else if (state.mu && state.mu.view === 'list') muRedraw(null);
+    drawListAsk();
+  }, function () { /* read again next time */ });
+}
+function exercisesLocked() {
+  if (state.noStorage) return 'This phone’s storage could not be opened, so your exercises can’t be changed just now. Close the page and open it again; if it keeps happening, tell Claude.';
+  if (!state.ex) return 'Reading your exercises…';
+  if (!state.ex.read) return EXERCISES_UNREAD;
+  if (!state.ex.ok) return 'The exercises stored on this phone cannot be read, so they can’t be shown or changed here. Tell Claude.';
+  return '';
+}
+function newExerciseId(v) {
+  var used = {};
+  v.list.concat(Array.isArray(v.removed) ? v.removed : []).forEach(function (x) { used[x.id] = true; });
+  var id;
+  do {
+    var s = '';
+    for (var i = 0; i < 12; i++) s += 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random() * 36));
+    id = 'exercise-' + s;
+  } while (used[id]);
+  return id;
+}
+function openExerciseEdit(id) {
+  if (exercisesLocked()) return;
+  var x = id ? state.ex.value.list.filter(function (y) { return y.id === id; })[0] : null;
+  if (id && !x) return;
+  state.mu = { view: 'xedit', from: state.mu ? state.mu.from : 'Workout', id: x ? x.id : null, base: x ? x.version : 0,
+               origName: x ? x.name : '', orig: x ? clone(x) : null, name: x ? x.name : '',
+               sr: x ? x.sr : false, min: x ? x.min : false, lb: x ? x.lb : false, lvl: x ? x.lvl : false,
+               each: x ? x.each : false, bike: x ? x.bike : false, ask: false, note: '', bad: false, rev: muRev() };
+  render();
+  window.scrollTo(0, 0);
+}
+// Change an exercise, or a new one (sketch 5): its name, a tick for each box it shows in a workout, and how its row reads.
+function drawExerciseEdit(sc, add, m, locked) {
+  add(sc, 'h3', '', 'Name');
+  var nm = add(sc, 'input', 'box line');
+  nm.id = 'muxname'; nm.type = 'text'; nm.maxLength = USUAL_NAME_TYPED_MAX; nm.autocomplete = 'off';
+  nm.placeholder = 'Name, like Wall sits';          // a made-up example
+  nm.value = m.name;
+  var tick = function (box, key, label, sub) {
+    var b = add(box, 'button', 'xtick' + (m[key] ? ' on' : ''));
+    b.type = 'button'; b.setAttribute('data-box', key); b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', m[key] ? 'true' : 'false');
+    add(b, 'span', 'cb', m[key] ? '✓' : '');
+    var t = add(b, 'span', 'tx');
+    add(t, 'span', 'nm', label);
+    if (sub) add(t, 'span', 'bx', sub);
+  };
+  add(sc, 'h3', '', 'Boxes it shows in a workout');
+  var g1 = add(sc, 'div', 'xgrp'); g1.id = 'muxboxes';
+  tick(g1, 'sr', 'Sets and Reps');
+  tick(g1, 'min', 'Minutes', 'typed as minutes and seconds, like 1:30');
+  tick(g1, 'lb', 'Lbs');
+  tick(g1, 'lvl', 'Level');
+  add(sc, 'h3', '', 'Also');
+  var g2 = add(sc, 'div', 'xgrp'); g2.id = 'muxalso';
+  tick(g2, 'each', 'Each side');
+  tick(g2, 'bike', 'Can be done on the bike', 'adds an “on the bike” tick to its row');
+  var rd = add(sc, 'div', 'mureads');
+  add(rd, 'b', '', 'In a workout: ');
+  add(rd, 'span', '', '').id = 'muxreads';
+  muxReads();
+  var sv = add(sc, 'button', 'save', m.id ? 'Save changes to ' + m.origName : 'Save new exercise');
+  sv.type = 'button'; sv.id = 'muxsave';
+  if (locked) sv.disabled = true;
+  var cn = add(sc, 'button', 'btn quiet wide', 'Cancel');
+  cn.type = 'button'; cn.id = 'mucancel';
+  if (m.id && !locked) {
+    if (!m.ask) {
+      var st = add(sc, 'button', 'mustop', 'Stop using ' + m.origName);
+      st.type = 'button'; st.id = 'muxstop';
+      add(sc, 'div', 'hint', m.origName + ' comes off your exercise list. Your sheet keeps it, marked removed.').id = 'muxgone';     // 040-3: the id lets a long name wrap
+    } else {
+      var ask = add(sc, 'div', 'muask');
+      ask.id = 'muxask';
+      add(ask, 'b', '', 'Stop using ' + m.origName + '?');
+      ask.appendChild(document.createTextNode(' It comes off your exercise list. Your sheet keeps it, marked removed.'));
+      var bs = add(ask, 'div', 'muaskbtns');
+      var y = add(bs, 'button', 'btn muyes', 'Yes, stop using it'); y.type = 'button'; y.id = 'muxyes';
+      var no = add(bs, 'button', 'btn quiet', 'No'); no.type = 'button'; no.id = 'muxno';
+    }
+  }
+}
+function muxReads() {
+  var m = state.mu, r = el('muxreads');
+  if (!m || m.view !== 'xedit' || !r) return;
+  r.textContent = (cleanTyped(m.name) || '(no name yet)') + ' \u00a0 ' + (exerciseReads(m) || '(tick at least one box above)');
+}
+function exerciseTap(t) {
+  var m = state.mu, key = t.getAttribute('data-box');
+  if (t.classList.contains('xtick') && EXERCISE_KEYS.indexOf(key) >= 0) { m[key] = !m[key]; m.note = ''; muRedraw(null); return; }
+  if (t.id === 'muxsave') { exerciseSave(); return; }
+  if (t.id === 'muxstop') { m.ask = true; m.note = ''; muRedraw(null); return; }
+  if (t.id === 'muxno') { m.ask = false; muRedraw(null); return; }
+  if (t.id === 'muxyes') { exerciseStop(); return; }
+}
+// Checks what was typed and ticked, then writes the next version (or a new exercise, at the end of the list).
+function exerciseSave() {
+  var m = state.mu;
+  if (!m || m.view !== 'xedit' || muBusy) return;
+  if (exercisesLocked()) { muRedraw(null); return; }
+  var name = cleanTyped(m.name), list = state.ex.value.list, err = '';
+  if (!name) err = 'Give the exercise a name.';
+  else if (name.length > USUAL_NAME_TYPED_MAX) err = 'A name can be up to ' + USUAL_NAME_TYPED_MAX + ' characters.';
+  else if (list.some(function (x) { return x.id !== m.id && nameKey(x.name) === name.toLowerCase(); })) err = 'You already have an exercise called ' + name + '. Pick another name.';
+  else if (!(m.sr || m.min || m.lb || m.lvl)) err = 'Tick at least one box it shows in a workout: Sets and Reps, Minutes, Lbs or Level.';
+  else if (!m.id && list.length >= EXERCISES_MAX) err = 'You can keep up to ' + EXERCISES_MAX + ' exercises. Stop using one first.';
+  if (err) { m.note = err; m.bad = true; muRedraw(null); window.scrollTo(0, 0); return; }
+  var o = m.orig;
+  if (m.id && o && name === o.name && EXERCISE_KEYS.every(function (k) { return m[k] === o[k]; })) {
+    muList('Nothing was changed, so nothing was saved.'); render(); window.scrollTo(0, 0); return;
+  }
+  var stamp = DL.stampNow();
+  // A box that stays ticked keeps the number it starts with; a box ticked now starts with none.
+  var made = function (id, version, g, n) {
+    return { id: id, version: version, name: name, g: g, sr: m.sr, min: m.min, lb: m.lb, lvl: m.lvl, each: m.each, bike: m.bike,
+             n: { sets: m.sr ? n.sets : '', reps: m.sr ? n.reps : '', min: m.min ? n.min : '', lb: m.lb ? n.lb : '', lvl: m.lvl ? n.lvl : '' },
+             savedAt: stamp };
+  };
+  writeExercises(function (v) {
+    if (m.id) {
+      var i = -1;
+      v.list.forEach(function (x, j) { if (x.id === m.id) i = j; });
+      if (i < 0 || v.list[i].version !== m.base) return null;
+      v.list[i] = made(m.id, m.base + 1, v.list[i].g, v.list[i].n);
+    } else v.list.push(made(newExerciseId(v), 1, 0, { sets: '', reps: '', min: '', lb: '', lvl: '' }));
+    return v;
+  }, function (wrote) {
+    if (!wrote) { muList(OTHER_COPY_EXERCISES, true); render(); window.scrollTo(0, 0); return; }
+    muList(m.id ? 'Saved. ' + name + ' is changed from now on.' : 'Saved. ' + name + ' is added to your exercises.');
+    render(); window.scrollTo(0, 0);
+  });
+}
+function exerciseStop() {
+  var m = state.mu;
+  if (!m || m.view !== 'xedit' || !m.id || muBusy) return;
+  if (exercisesLocked()) { muRedraw(null); return; }
+  var stamp = DL.stampNow(), gone = m.origName;
+  writeExercises(function (v) {
+    var i = -1;
+    v.list.forEach(function (x, j) { if (x.id === m.id) i = j; });
+    if (i < 0 || v.list[i].version !== m.base) return null;
+    var x = clone(v.list[i]);
+    v.list.splice(i, 1);
+    x.version = x.version + 1; x.savedAt = stamp;
+    v.removed = v.removed.concat([x]);
+    return v;
+  }, function (wrote) {
+    if (!wrote) { muList(OTHER_COPY_EXERCISES, true); render(); window.scrollTo(0, 0); return; }
+    muList('Done. ' + gone + ' is off your exercise list.');
+    render(); window.scrollTo(0, 0);
+  });
+}
+// One storage step for "exercises", compared first with what this page last read (as writeRoutines).
+function writeExercises(make, done, fail) {
+  if (muBusy) return;
+  muBusy = true;
+  var known = state.ex ? state.ex.known : null, got, wrote = null, refused = false;
+  DL.db().then(function (d) {
+    return new Promise(function (resolve, reject) {
+      var t = d.transaction(['kv'], 'readwrite');
+      var s = t.objectStore('kv');
+      var q = s.get('exercises');
+      q.onsuccess = function () {
+        got = q.result;
+        if (stable(got) !== known) { refused = true; return; }
+        var base = got === undefined ? { list: [], removed: [] } : clone(got);
+        if (!Array.isArray(base.removed)) base.removed = [];
+        wrote = make(base);
+        if (!wrote) return;
+        if (!exercisesOk(wrote)) { wrote = null; throw new Error('not a readable value'); }
+        s.put(wrote, 'exercises');
+      };
+      t.oncomplete = function () { resolve(); };
+      t.onerror = function () { reject(t.error || new Error('storage error')); };
+      t.onabort = function () { reject(t.error || new Error('storage aborted')); };
+    });
+  }).then(function () {
+    muBusy = false;
+    if (refused) { state.ex = exRead(got); done(null); return; }
+    if (wrote) { state.ex = { read: true, ok: true, value: clone(wrote), known: stable(wrote) }; tellKept(); kick(); drawListAsk(); }     // an open ask box follows the list
+    done(wrote);
+  }, function () {
+    muBusy = false;
+    if (fail) { fail(); return; }
+    if (state.mu) {
+      state.mu.note = 'Not saved: this phone could not write to its own storage just now. Try again; if it keeps happening, tell Claude.';
+      state.mu.bad = true;
+      muRedraw(null);
+      window.scrollTo(0, 0);
+    }
+  });
+}
+// Exercises to the sheet's Exercises tab (R146): each version once per kind of link, marked removed when no longer
+// used, in the list's order. The app copy also holds the group and the place in the list.
+var exSeeding = false, exSeedAgain = false;
+function seedExercises() {
+  var link = state.link;
+  if (!link || state.noStorage) return;
+  if (exSeeding) { exSeedAgain = true; return; }
+  exSeeding = true;
+  var which = link.test ? 'test' : 'real';
+  var flagOf = function (x) { return 'exerciseSent-' + x.id + '-v' + x.version + '-' + which; };
+  DL.get('kv', 'exercises').then(function (v) {
+    if (v === undefined || !exercisesOk(v)) return null;
+    var all = v.list.map(function (x, i) { return { x: x, st: 'current', at: i + 1 }; })
+      .concat((v.removed || []).map(function (x) { return { x: x, st: 'removed', at: null }; }));
+    if (!all.length) return null;
+    return Promise.all(all.map(function (a) { return DL.get('kv', flagOf(a.x)); })).then(function (got) {
+      var toSend = all.filter(function (a, i) { return !got[i]; });
+      if (!toSend.length) return null;
+      var stamp = DL.stampNow(), seq0 = nextSeq();     // one number for the first row and the next ones in turn, so they are sent in the list's order
+      return DL.run(['outbox', 'kv'], 'readwrite', function (s) {
+        toSend.forEach(function (a, i) {
+          var x = a.x;
+          var appX = { name: x.name, group: x.g, place: a.at, setsAndReps: x.sr, minutes: x.min, lbs: x.lb, level: x.lvl, eachSide: x.each,
+                       onTheBike: x.bike, startsWith: x.n };
+          s.outbox.put({ key: x.id + ':' + x.version + ':' + which, seq: seq0 + i, status: 'waiting',
+                         payload: { kind: 'exercise', test: !!link.test, id: x.id, version: x.version, state: a.st, fields: exerciseFields(x, stamp),
+                                    app: { page: PAGE_VERSION, exercise: appX } } });
+          s.kv.put(true, flagOf(x));
+        });
+      }).then(function () { return DL.sendWaiting(); });
+    });
+  }).then(function () { exSeedDone(); }, function () { exSeedDone(); });
+}
+function exSeedDone() {
+  exSeeding = false;
+  refreshStatus();
+  if (exSeedAgain) { exSeedAgain = false; seedExercises(); }
+}
+// The exercise list a scanned picture carries (D320): { v: 1, s: eight letters or digits, x: [[group, name, boxes,
+// numbers...], ...] }. boxes is a sum: 1 Sets and Reps, 2 Minutes, 4 Lbs, 8 Level, 16 each side, 32 on the bike; the
+// numbers it starts with follow as text, in that order, for the boxes it has (two for Sets and Reps). Each exercise's ID
+// is made from s and its place in the picture, so the same picture gives the same IDs on any phone and the sheet takes
+// each exercise once. Anything not exactly of this shape is turned away whole.
+function listFromAddress(text) {
+  try {
+    var o = JSON.parse(base64urlDecode(text));
+    if (!isObj(o) || o.v !== 1 || typeof o.s !== 'string' || !/^[a-z0-9]{8}$/.test(o.s) || !Array.isArray(o.x) || !o.x.length || o.x.length > EXERCISES_MAX) return { badList: true };
+    var items = [], names = {};
+    for (var i = 0; i < o.x.length; i++) {
+      var a = o.x[i];
+      if (!Array.isArray(a) || a.length < 4 || a.length > 8) return { badList: true };
+      var g = a[0], name = typeof a[1] === 'string' ? cleanTyped(a[1]) : '', b = a[2];
+      if (!(isNum(g) && g === Math.floor(g) && g >= 1 && g <= 99)) return { badList: true };     // 0 is for one added on the phone
+      if (!name || name !== a[1] || name.length > USUAL_NAME_TYPED_MAX || /[\u0000-\u001f\u007f-\u009f]/.test(name)) return { badList: true };
+      if (!(isNum(b) && b === Math.floor(b) && b >= 1 && b <= 63 && (b & 15))) return { badList: true };
+      var nums = a.slice(3), want = (b & 1 ? 2 : 0) + (b & 2 ? 1 : 0) + (b & 4 ? 1 : 0) + (b & 8 ? 1 : 0);
+      if (nums.length !== want || !nums.every(function (v) { return typeof v === 'string' && EXERCISE_NUM_OK.test(v); })) return { badList: true };
+      if (names['~' + name.toLowerCase()]) return { badList: true };     // "~" first, so no name meets a word every table has
+      names['~' + name.toLowerCase()] = true;
+      var n = { sets: '', reps: '', min: '', lb: '', lvl: '' }, k = 0;
+      if (b & 1) { n.sets = nums[k++]; n.reps = nums[k++]; }
+      if (b & 2) n.min = nums[k++];
+      if (b & 4) n.lb = nums[k++];
+      if (b & 8) n.lvl = nums[k++];
+      var place = String(i + 1);
+      while (place.length < 4) place = '0' + place;
+      items.push({ id: 'exercise-' + o.s + place, version: 1, name: name, g: g, sr: !!(b & 1), min: !!(b & 2), lb: !!(b & 4), lvl: !!(b & 8),
+                   each: !!(b & 16), bike: !!(b & 32), n: n });
+    }
+    return { list: items };
+  } catch (e) {
+    return { badList: true };
+  }
+}
+// Those of a scanned list he does not have yet: not by ID (in use or no longer used) and not by name among those in use.
+function listNew(items) {
+  if (!state.ex || !state.ex.ok || !state.ex.value) return null;
+  var ids = {}, names = {};
+  state.ex.value.list.forEach(function (x) { ids[x.id] = true; names['~' + nameKey(x.name)] = true; });
+  (state.ex.value.removed || []).forEach(function (x) { ids[x.id] = true; });
+  return items.filter(function (x) { return !ids[x.id] && !names['~' + nameKey(x.name)]; });
+}
+// A picture's new exercises go in all together or not at all: with too little room left, it is turned away, saying so.
+function listRoom() { return EXERCISES_MAX - state.ex.value.list.length; }
+function listNoRoom(n, room) {
+  return 'That picture has ' + (n === 1 ? '1 new exercise' : n + ' new exercises') + ', and your list has room for ' + (room <= 0 ? 'no' : room) + ' more (it holds up to ' +
+         EXERCISES_MAX + '). Stop using some first. Nothing was added.';
+}
+// The box that asks. It is made by the page, after the red line, so index.html is the same file as before 040.
+function listBox() {
+  var box = el('listask');
+  if (box) return box;
+  var err = el('error');
+  if (!err || !err.parentNode) return null;
+  box = document.createElement('div');
+  box.id = 'listask'; box.className = 'fixaway ask'; box.hidden = true;
+  err.parentNode.insertBefore(box, err.nextSibling);
+  return box;
+}
+// A scanned list (sketch 6): nothing is added until he taps "Add them"; scanning the same picture again adds nothing.
+function listArrived(items) {
+  return loadExercises().then(function () {
+    var locked = exercisesLocked();
+    if (locked) { showError(locked + ' Nothing was added.'); return; }
+    var fresh = listNew(items);
+    if (fresh.length > listRoom()) { state.listAsk = null; drawListAsk(); showError(listNoRoom(fresh.length, listRoom())); return; }
+    if (!fresh.length) {
+      state.listAsk = null;
+      drawListAsk();
+      state.linkNote = (items.length === 1 ? 'That exercise is' : 'Those ' + items.length + ' exercises are') + ' already in your list. Nothing was added.';
+      refreshStatus();
+      clearNoteLater();
+      return;
+    }
+    state.listAsk = { items: items };
+    drawListAsk();
+    window.scrollTo(0, 0);
+  });
+}
+function drawListAsk() {
+  var box = listBox(), a = state.listAsk;
+  if (!box) return;
+  box.textContent = '';
+  var fresh = a ? listNew(a.items) : null;
+  if (!fresh || !fresh.length) { state.listAsk = null; box.hidden = true; return; }
+  if (fresh.length > listRoom()) { state.listAsk = null; box.hidden = true; showError(listNoRoom(fresh.length, listRoom())); return; }     // the list filled up meanwhile
+  var mk = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; box.appendChild(e); return e; };
+  mk('b', '', 'Add ' + (fresh.length === 1 ? '1 exercise' : fresh.length + ' exercises') + ' to your list?');
+  mk('div', 'asknames', fresh.map(function (x) { return x.name; }).join(', ')).id = 'listnames';
+  var had = a.items.length - fresh.length;
+  if (had) mk('div', 'askmore', had + (had === 1 ? ' more is' : ' more are') + ' already in your list and ' + (had === 1 ? 'stays as it is.' : 'stay as they are.'));
+  var bs = mk('div', 'askbtns');
+  var y = document.createElement('button'); y.type = 'button'; y.className = 'go'; y.id = 'listadd'; y.textContent = fresh.length === 1 ? 'Add it' : 'Add them';
+  var no = document.createElement('button'); no.type = 'button'; no.className = 'btn quiet'; no.id = 'listno'; no.textContent = 'No';
+  bs.appendChild(y); bs.appendChild(no);
+  box.hidden = false;
+}
+function listAdd() {
+  var a = state.listAsk;
+  if (!a || muBusy) return;
+  var locked = exercisesLocked();
+  if (locked) { showError(locked + ' Nothing was added.'); return; }
+  var added = 0, full = null, stamp = DL.stampNow();
+  writeExercises(function (v) {
+    var ids = {}, names = {};
+    v.list.forEach(function (x) { ids[x.id] = true; names['~' + nameKey(x.name)] = true; });
+    v.removed.forEach(function (x) { ids[x.id] = true; });
+    var add = a.items.filter(function (x) { return !ids[x.id] && !names['~' + nameKey(x.name)]; });
+    added = 0; full = null;
+    if (add.length > EXERCISES_MAX - v.list.length) { full = listNoRoom(add.length, EXERCISES_MAX - v.list.length); return null; }     // all or none
+    add.forEach(function (x) {
+      var y = clone(x);
+      y.savedAt = stamp;
+      v.list.push(y); added++;
+    });
+    return added ? v : null;
+  }, function (wrote) {
+    if (!wrote && full) { state.listAsk = null; drawListAsk(); showError(full); return; }
+    if (!wrote) { drawListAsk(); if (state.listAsk) return; }     // another copy changed the list first: asked again with what is still new
+    state.listAsk = null;
+    drawListAsk();
+    state.linkNote = wrote ? (added === 1 ? '1 exercise added. It is' : added + ' exercises added. They are') + ' in My usual ones, under Exercises.'
+                           : 'Those exercises are already in your list. Nothing was added.';
+    if (state.mu && state.mu.view === 'list') muRedraw(null);
+    refreshStatus();
+    clearNoteLater();
+  }, function () {
+    showError('The exercises could not be added: this phone could not write to its own storage just now. Try again; if it keeps happening, tell Claude.');
+  });
+}
+function wireListAsk() {
+  var box = listBox();
+  if (!box) return;
+  box.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!t || !state.listAsk) return;
+    if (t.id === 'listno') { state.listAsk = null; drawListAsk(); return; }
+    if (t.id === 'listadd') listAdd();
+  });
+}
+
 // ------------------------------------------------------------------ sending
 
 // Send the usual ones to the Usual ones tab once per kind of link (real or
@@ -5009,6 +5499,7 @@ function kick() {
   refreshDone();
   seedUsuals();
   seedRoutines();                    // 034
+  seedExercises();                   // 040
   // Chrome's background send covers the page being closed before its own send
   // finished; the worker waits 20 seconds first, so it finds nothing left to
   // send when the page's send got through. It is asked for only when something
@@ -5337,6 +5828,9 @@ function takeLinkFromAddress() {
   var h = location.hash || '';
   if (!h) return null;
   try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+  var ml = /^#list=([A-Za-z0-9_-]+)$/.exec(h);                             // his exercise list, from a scanned picture (040)
+  if (ml) return listFromAddress(ml[1]);
+  if (/^#list/i.test(h)) return { badList: true };
   var m = /^#link=([A-Za-z0-9_-]+)$/.exec(h);
   if (!m) return { bad: true };
   try {
@@ -5358,6 +5852,8 @@ function takeLinkFromAddress() {
 //   the new link replaces the old one only after the sheet has accepted it.
 function applyLink(got) {
   if (!got) return Promise.resolve();
+  if (got.badList) { showError('The exercise list in that picture could not be read. Nothing was added.'); return Promise.resolve(); }     // 040
+  if (got.list) return listArrived(got.list);
   if (got.bad) { showError('That link could not be read. Nothing was changed.'); return Promise.resolve(); }
   return DL.get('kv', 'link').then(function (old) {
     // Storage could not be opened when the page opened, but can now (016).
@@ -6539,6 +7035,7 @@ function wire() {
   });
   el('error').addEventListener('click', function () { el('error').hidden = true; });
   wireUsuals();      // 025
+  wireListAsk();     // 040
   wireWorkout();     // 028
 
   window.addEventListener('online', kick);
@@ -6565,7 +7062,7 @@ function wire() {
   ['click', 'input', 'change'].forEach(function (type) {
     document.addEventListener(type, function (e) {
       var t = e.target;
-      if (!t || !t.closest || !t.closest('main') || t.closest('#savedbar, #error, #status, #save, #nothing, #else, #cancelfix, #fixbanner, #sc-Usuals, .mubtn, #sc-Workout, #wkopen')) return;
+      if (!t || !t.closest || !t.closest('main') || t.closest('#savedbar, #error, #status, #listask, #save, #nothing, #else, #cancelfix, #fixbanner, #sc-Usuals, .mubtn, #sc-Workout, #wkopen')) return;
       var k = screenKey(state.screen);
       state.edits[k] = (state.edits[k] || 0) + 1;
     }, true);
@@ -6739,6 +7236,7 @@ function start() {
       buildUsualChoices();
       render();
       loadRoutines().then(function () { render(); });                  // routines under Workout (035)
+      loadExercises();                                                  // his exercise list (040)
       askToKeepStorage();
       if (state.noStorage || missed.length) showUnread(true);
       // A link arriving is taken even then: applyLink reads the stored link itself (Q37).
