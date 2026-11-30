@@ -366,3 +366,17 @@ button.xwn { display: block; text-align: left; background: none; border: 0; padd
 .xwbike { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; border-radius: 18px; padding: 6px 12px; font: inherit; font-size: 14.5px; color: var(--ink); }
 .xwbike.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .xwgone { margin: 14px 12px 0; font-size: 13px; color: var(--muted); }
+
+/* 042: routines made from his exercise list (sketch 2 of 2026-11-29): the ticks of the routine screen, and the picker of
+   "+ Add an exercise from my list" on the workout screen */
+.xrtk { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: #fff; border: 0; border-top: 1px solid var(--line); padding: 10px 12px; font: inherit; font-size: 16px; color: var(--ink); }
+.xgrp .xrtk:first-child { border-top: 0; }
+.xrtk .cb { flex: none; width: 22px; height: 22px; border-radius: 5px; border: 2px solid var(--accent); display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 14px; }
+.xrtk.on .cb { background: var(--accent); }
+.xrtk .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.xrtk:not(.on) .nm { color: var(--muted); }
+.xrcount { margin: 4px 12px 0; text-align: right; font-size: 14px; color: var(--muted); }
+.xwaddb { display: block; width: calc(100% - 24px); margin: 12px 12px 0; background: none; border: 1.5px dashed var(--accent); color: var(--accent); border-radius: 14px; padding: 12px; font: inherit; font-weight: 600; font-size: 15px; text-align: center; }
+.xwpickbox { margin: 12px 12px 0; padding: 10px 12px; border: 2px solid var(--accent); border-radius: 14px; background: #fff; }
+.xwpickbox b { display: block; margin-bottom: 8px; }
+.xwpick { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin-bottom: 6px; font: inherit; font-size: 15.5px; color: var(--ink); overflow-wrap: anywhere; }

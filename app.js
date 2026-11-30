@@ -301,7 +301,12 @@
 // Start and Done stamp its start and end (both kept to the second); at the end each exercise started goes to the sheet's
 // Workouts tab as kind "workout", one row each, and an Undo of the end sends each again marked "undone". Kept in
 // "draft-workout" as xs; pages before 041 drop xs at their first store of that draft (the way back). Q64 6 fixed.
-var PAGE_VERSION = '041-3';
+// 042 (D335, D338, D339): routines made from his exercise list. My usual ones gets "Routines" (a name and ticks on the list),
+// kept on the phone under "xroutines" and copied to the Usual ones tab as "Workout routine"; each routine is its own choice
+// under Workout, first; a workout started from one is a My Exercises workout under the routine's name (myEx) holding a copy
+// of its exercises (xplan), and shows only those, the ones touched, and the ones added for today ("+ Add an exercise from my
+// list", xadd). Pages before 042 see such a running workout as an older kind (the way back: end it first).
+var PAGE_VERSION = '042-2';
 var SCREENS = ['Morning', 'Intraday', 'Evening'];
 var SCORE_ROWS = ['Mind', 'Body', 'Balance'];
 var MORNING_SCORES = [{ label: 'Quality', key: 'Sleep quality' }, { label: 'Amount', key: 'Sleep amount' }];
@@ -1128,7 +1133,10 @@ function normFix(v) {
   var scr = fixScreenOf(v);
   if (scr === 'Intraday') { ticksFromOrig(v); customPickBack(v); }          // 029-2
   var d = scr === 'Intraday' ? fillDraft(v.dr, v.orig) : fillOther(v.sdr !== undefined ? v.sdr : v.dr, emptyOf(scr));     // 030: orig
-  return { id: v.id, base: v.base, test: !!v.test, orig: v.orig, screen: scr, dr: d, opened: v.opened === undefined ? null : v.opened };
+  var o = { id: v.id, base: v.base, test: !!v.test, orig: v.orig, screen: scr, dr: d, opened: v.opened === undefined ? null : v.opened };
+  if (isNum(v.xr0)) o.xr0 = v.xr0;                                       // its exercises' first start (042, G042-10)
+  if (isNum(v.xr1) && hmOk(v.xr1t)) { o.xr1 = v.xr1; o.xr1t = v.xr1t; o.xr1e = v.xr1e === true; }     // and latest start or end (042-2)
+  return o;
 }
 
 // The page's own storage steps start at once, as on 015-3 (016-2; Agent P, W1): the
@@ -1379,7 +1387,7 @@ function kindOk(k, v) {
 // this page's own still waiting to be written goes first, compared as always.
 function catchUp() {
   if (!state.loaded || state.noStorage) return Promise.resolve();
-  return catchUpUsuals().then(catchUpRoutines).then(catchUpExercises).then(catchUpKept);     // routines too (034-2, AK F1); exercises (040)
+  return catchUpUsuals().then(catchUpRoutines).then(catchUpExercises).then(catchUpXRoutines).then(catchUpKept);     // routines too (034-2, AK F1); exercises (040)
 }
 // Another open copy may have changed the usual ones (025): taken before the half-filled screens, so a pick renamed
 // there is found under its new name.
@@ -1687,6 +1695,17 @@ function save() {
     }
     dr.workout.kind = pr.name;                                                                    // its name now (G035-1)
   }
+  if (screen === 'Intraday' && !fixOn('Intraday') && dr.workout && dr.workout.xr) {                 // a routine from the list (042)
+    var xrLock = xroutinesLocked() || exercisesLocked();
+    if (xrLock) { showNote(xrLock + ' To save the rest now, pick ' + pickNames() + ' instead, or tap Workout again to take it off.'); return; }     // 042-2 (AS W3)
+    var xrp = xrById(dr.workout.xr);
+    if (!xrp || !xrPlan(xrp).length) {
+      showNote(!xrp ? 'That routine is not in My usual ones any more. Pick ' + pickNames() + ', or tap Workout again to take it off.'
+                    : 'None of the exercises of ' + xrp.name + ' is on your list any more. Change it in My usual ones, or pick another.');
+      return;
+    }
+    dr.workout.kind = xrp.name;                                                                   // its name now, as G035-1
+  }
   if (screen === 'Intraday' && dr.liquids && !liquidsPicked(dr)) {
     showNote('Pick Coffee, Water or Something else, or tap Liquids again to take it off.');
     return;
@@ -1751,9 +1770,18 @@ function save() {
       return;
     }
   }
-  if (endHow && run && run.kind === MY_EX) {                                                         // 041
+  if (endHow && run && myEx(run)) {                                                         // 041
     var xbad = xBad(wkOf(run));
     if (xbad) { showError(xbad + ' Open the workout to change it, then save again.'); return; }
+  }
+  if (endHow && !endHow.unknown && run && myEx(run) && wkOf(run)) {                                // 042-2 (AS W2)
+    var xl = xLast(wkOf(run).xs);
+    var endAt2 = endHow.atTop ? (dr.fixed.at || momentOf(dr.fixed.date, dr.fixed.time).getTime()) : endHow.at;
+    if (xl && Math.floor(endAt2 / 60000) < Math.floor(xl.at / 60000)) {
+      showError(xLastWords(xl, endHow.atTop ? 'Change the time with Edit.' : 'Set a later end in the box above.'));
+      specificShown = el('error').textContent;
+      return;
+    }
   }
   lastSaveTap = Date.now();
   var now = new Date();
@@ -1771,6 +1799,8 @@ function save() {
                      startDate: dr.fixed.date, startTime: dr.fixed.time };
       var npr = dr.workout.rt && !fixOn('Intraday') ? routineById(dr.workout.rt) : null;          // the routine's moves, copied (035)
       if (npr) { newRunning.plan = npr.moves.map(function (m) { return { k: m.k, name: m.name }; }); newRunning.planName = npr.name; newRunning.rt = npr.id; }
+      var nxr = dr.workout.xr && !fixOn('Intraday') ? xrById(dr.workout.xr) : null;                  // its exercises, copied (042, G042-4)
+      if (nxr) { newRunning.xr = nxr.id; newRunning.xname = nxr.name; newRunning.xplan = xrPlan(nxr); }
     }
   }
   var endMoves = null, endBreaks = null, xEnd = null;     // the moves (028, G028-2), breaks (033) and exercises (041) saved with the end
@@ -1792,7 +1822,7 @@ function save() {
     if (endMoves) endV.moves = endMoves;
     if (endBreaks) endV.breaks = endBreaks;
     if (endOutN.length) endV.leftOut = endOutN;                                                         // 038
-    if (run.kind === MY_EX) { xEnd = xEndRows(run, wkn, now); if (xEnd.rows.length) endV.xrows = xEnd.rows; }     // 041 (G041-6)
+    if (myEx(run)) { xEnd = xEndRows(run, wkn, now); if (xEnd.rows.length) endV.xrows = xEnd.rows; }     // 041 (G041-6)
     endOut = { key: endV.key, seq: endV.seq, status: 'waiting', payload: payloadFor(endV) };
     var rk = runName(run.kind), mv = (endMoves ? ', ' + movesCount(endMoves.length) : (planLeft(run, wkn).length ? ', no moves' : '')) + leftWords(planLeft(run, wkn).length, endOutN.length);     // 035, 035-2, 038
     if (xEnd) mv = ', ' + xCount(xEnd.rows.length);                                                   // 041
@@ -1815,7 +1845,8 @@ function save() {
   if (endHow && run.kind !== 'Walk' && wkn && msOk(wkn.pausedAt)) { bar.ended.pausedAt = wkn.pausedAt; bar.ended.pausedI = wkn.pausedI; }
   if (endHow && run.kind !== 'Walk' && wkn && Array.isArray(wkn.out) && wkn.out.length) bar.ended.out = clone(wkn.out);     // 038
   if (endHow && run.kind !== 'Walk' && wkCur(wkn)) bar.ended.cur = wkn.cur;                                                  // 038-2 (AO F1)
-  if (xEnd && xEnd.rows.length) bar.ended.xs = xEnd.xs;                                                                       // 041 (G041-7)
+  if (xEnd && (xEnd.rows.length || xEnd.xs.length)) bar.ended.xs = xEnd.xs;     // 042-2: also with none started, so numbers typed come back (AS F1)
+  if (xEnd && wkn && Array.isArray(wkn.xadd) && wkn.xadd.length) bar.ended.xadd = clone(wkn.xadd);     // and the ones added for today (042-2, AS F1)                                                                       // 041 (G041-7)
   if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
   var saved = dr, runBefore = run;
   // The moves go with the end (028): written out of storage in the same step, compared first.
@@ -1974,6 +2005,10 @@ function undo() {
         if (!wkBack) wkBack = { id: b.id, moves: [], edit: null };
         wkBack.xs = xu.xs;
         xputs = xu.outs;
+      }
+      if (Array.isArray(bar.ended.xadd) && bar.ended.xadd.length) {                                    // 042-2 (AS F1)
+        if (!wkBack) wkBack = { id: b.id, moves: [], edit: null };
+        wkBack.xadd = clone(bar.ended.xadd);
       }
     }
     // A workout started by this Save and undone: moves typed for it meanwhile go with it (028).
@@ -2278,6 +2313,12 @@ function openFix(id, from) {
     state.fix = { id: id, base: top.version, test: !!top.test, orig: clone(f), screen: scr,
                   dr: scr === 'Intraday' ? fixDraftFrom(f) : fixScreenDraftFrom(f, scr), opened: DL.stampNow() };
     if (from) state.fix.from = from;                  // back to this screen after Save changes or Cancel (G023-2); never stored
+    if (Array.isArray(top.xrows) && top.xrows.length) {                                          // its exercises' first start (042, G042-10)
+      var x0 = top.xrows.map(function (x) { return x && msOk(x.sa) ? x.sa : null; }).filter(isNum);
+      if (x0.length) state.fix.xr0 = Math.min.apply(null, x0);
+      var x1 = xLast(top.xrows);                                          // 042-2 (AS W2)
+      if (x1) { state.fix.xr1 = x1.at; state.fix.xr1t = x1.time; state.fix.xr1e = x1.ended; }
+    }
     if (scr !== 'Intraday') state.screen = scr;       // the entry opens on its own screen (R88; 021)
     state.fixConfirm = null;
     state.fixLongOk = null;
@@ -2369,6 +2410,11 @@ function saveFix() {
               ', so its start can’t be later than that. Change the time with Edit' + (ne ? ' or the end' : '') + ', or tap Cancel.');
     return;
   }
+  if (ne && !ne.unknown && isNum(fx.xr1) && hmOk(fx.xr1t) && Math.floor(ne.at / 60000) < Math.floor(fx.xr1 / 60000)) {     // 042-2 (AS W2)
+    showError(xLastWords({ time: fx.xr1t, ended: fx.xr1e }, 'Change the end, or tap Cancel.'));
+    specificShown = el('error').textContent;
+    return;
+  }
   // The sheet keeps only the end's clock time, read as the first such time after the start; a start moved
   // by Edit after a new end was typed must still give that same end (021).
   if (ne && !ne.unknown && endAtOf({ 'Workout ended': ne.time, 'Time': dr.fixed.time, 'Calendar date': dr.fixed.date }) !== ne.at) {
@@ -2424,7 +2470,7 @@ function saveFix() {
   state.fixConfirm = null;
   var run = state.running;
   var isRun = !!(run && run.id === fx.id);
-  if (isRun && run.kind === MY_EX && wkOf(run) && Array.isArray(wkOf(run).xs)) {                       // 041-3 (AR W3)
+  if (isRun && myEx(run) && wkOf(run) && Array.isArray(wkOf(run).xs)) {                       // 041-3 (AR W3)
     var xfirst = null;
     wkOf(run).xs.forEach(function (e) { if (e.s && msOk(e.sa) && (xfirst === null || e.sa < xfirst.sa)) xfirst = e; });
     if (xfirst && Math.floor(startAt / 60000) * 60000 > Math.floor(xfirst.sa / 60000) * 60000) {
@@ -2432,6 +2478,12 @@ function saveFix() {
       specificShown = el('error').textContent;
       return;
     }
+  }
+  var startMoved = !isHM(fx.orig['Time']) || !isDay(calDateOf(fx.orig)) || Math.floor(startAt / 60000) !== Math.floor(momentOf(calDateOf(fx.orig), fx.orig['Time']).getTime() / 60000);
+  if (!isRun && startMoved && isNum(fx.xr0) && Math.floor(startAt / 60000) * 60000 > Math.floor(fx.xr0 / 60000) * 60000) {     // an ended one too (042, G042-10), when its start is changed (042-2)
+    showError('An exercise of this workout started at ' + ampm(timeStr(new Date(fx.xr0))) + ', so the workout can’t start after that. Change the time with Edit.');
+    specificShown = el('error').textContent;
+    return;
   }
   var newRunning = run;
   if (isRun) {
@@ -2692,6 +2744,10 @@ function normWk(v) {
     o.xs = v.xs.filter(function (e) { if (!isObj(e) || typeof e.x !== 'string' || !EXERCISE_ID.test(e.x) || sx[e.x]) return false; sx[e.x] = true; return true; })
                .slice(0, EXERCISES_MAX).map(normX);
   }
+  if (Array.isArray(v.xadd)) {                                           // added for today from the list (042)
+    var sa = {};
+    o.xadd = v.xadd.filter(function (id) { if (typeof id !== 'string' || !EXERCISE_ID.test(id) || sa[id]) return false; sa[id] = true; return true; }).slice(0, EXERCISES_MAX);
+  }
   return o;
 }
 // How long (032, G032-5): "1 min 30 sec", "45 sec", "2 min"; nothing typed, nothing; both 0, "0 sec".
@@ -2839,7 +2895,7 @@ function openWorkout() {
   window.scrollTo(0, 0);
   shieldTaps(TAP_SHIELD_MS);
   wkLoadNames();
-  if (r.kind === MY_EX) loadExercises().then(function () { if (state.wk) wkRedraw(state.wk.note, state.wk.bad); });     // 041
+  if (myEx(r)) loadExercises().then(function () { if (state.wk) wkRedraw(state.wk.note, state.wk.bad); });     // 041
 }
 function closeWorkout() {
   state.wk = null;
@@ -2922,7 +2978,7 @@ function renderWorkout() {
     parent.appendChild(e);
     return e;
   };
-  if (state.running && state.running.kind === MY_EX) { renderMyEx(sc, add); return; }     // 041
+  if (state.running && myEx(state.running)) { renderMyEx(sc, add); return; }     // 041
   var r = state.running, w = wkOf(r), moves = w ? w.moves : [], ed = w ? w.edit : null;
   var plan = runPlan(r);                                                 // a routine (035)
   var bar = add(sc, 'div', 'mubar');
@@ -3241,7 +3297,7 @@ function wireWorkout() {
     if (t.id === 'wkendbtn') { endWorkout(); return; }
     if (!wkCanEdit()) { wkRedraw(state.unread[KEY_WK] ? WK_UNREAD : '', true); return; }
     var w = wkEnsure();
-    if (state.running.kind === MY_EX) { xClick(t, w); return; }                                             // 041
+    if (myEx(state.running)) { xClick(t, w); return; }                                             // 041
     if (t.id === 'wkpausebtn') { wkPause(w); return; }                                                     // 033
     if (t.id === 'wkresumebtn') {
       var rr = wkResume(w, new Date());
@@ -3370,7 +3426,7 @@ function wireWorkout() {
     var t = e.target;
     if (!t || !state.wk || !wkCanEdit()) return;
     if (t.id === 'wkrtname') { if (state.wk.rts) state.wk.rts.name = t.value.slice(0, USUAL_NAME_TYPED_MAX); return; }     // 037
-    if (state.running.kind === MY_EX) { xInput(t); return; }                                                // 041
+    if (myEx(state.running)) { xInput(t); return; }                                                // 041
     var w = wkOf(state.running);
     if (!w || !w.edit) return;
     if (t.id === 'wkname') w.edit.name = t.value.slice(0, MOVE_NAME_MAX);                                   // cut to the box's length (028-3)
@@ -3412,7 +3468,7 @@ function normX(e) {
   return o;
 }
 function exChoiceOk() { return !(state.ex && state.ex.ok && state.ex.value && !state.ex.value.list.length); }
-function pickNames() { return exChoiceOk() ? 'Walk or My Exercises' : 'Walk'; }                              // 041-3 (AR W4)
+function pickNames() { return (xrChoices().length ? 'a routine, ' : '') + (exChoiceOk() ? 'Walk or My Exercises' : 'Walk'); }     // 041-3 (AR W4); 042
 function xList() { return state.ex && state.ex.ok && state.ex.value ? state.ex.value.list : null; }
 function xById(id) { var l = xList(); return l ? l.filter(function (x) { return x.id === id; })[0] || null : null; }
 function xRemovedById(id) {
@@ -3496,10 +3552,10 @@ function xMinText(v) {
 // "3 × 20", "3:00 min", "5 lb", "level 4", "each side", "on the bike": a row's numbers as they read.
 function xParts(x, v) {
   var p = [];
-  if (x.sr && (v.sets || v.reps)) p.push((v.sets || '–') + ' × ' + (v.reps || '–'));
+  if (x.sr && (v.sets || v.reps)) p.push((xTidy(v.sets) || '–') + ' × ' + (xTidy(v.reps) || '–'));
   if (x.min && xMinText(v)) p.push(xMinText(v) + ' min');
   if (x.lb && xLb(v.lb)) p.push(xLb(v.lb) + ' lb');
-  if (x.lvl && v.lvl) p.push('level ' + v.lvl);
+  if (x.lvl && v.lvl) p.push('level ' + xTidy(v.lvl));
   if (x.each) p.push('each side');
   if (x.bike && v.bike) p.push('on the bike');
   return p;
@@ -3517,7 +3573,7 @@ function xRowOf(run, x, e) {
   var r = { rid: e.rid, v: e.v, x: e.x, nm: x.name, bx: xBits(x), s: e.s, sa: e.sa };
   if (e.e) { r.e = e.e; r.ea = e.ea; }
   var v = { sets: e.sets || '', reps: e.reps || '', mm: e.mm || '', ss: e.ss || '', lb: e.lb || '', lvl: e.lvl || '' };
-  var tidy = function (t) { return /^[0-9]+$/.test(t) ? String(Number(t)) : t; };     // "07" as 7 (041-3; AR N2)
+  var tidy = xTidy;                                                      // "07" as 7 (041-3; AR N2)
   if (x.sr) { r.sets = tidy(v.sets); r.reps = tidy(v.reps); }
   if (x.min) {                                                           // "3" and "5" as 3:05, so last time reads 3 : 05 (041-2; AR N1)
     r.mm = v.mm ? String(Number(v.mm)) : ''; r.ss = v.ss ? String(Number(v.ss)) : '';
@@ -3601,12 +3657,13 @@ function renderMyEx(sc, add) {
   back.type = 'button'; back.id = 'wkback';
   add(bar, 'span', 'muttl', 'Workout · ' + r.kind).id = 'wkttl';
   var nDone = xs.filter(function (e) { return e.s && e.e; }).length;
+  var shownList = list ? xShown(r, w, list) : null;                                        // a routine's, or the whole list (042)
   var inList = {};
-  (list || []).forEach(function (x) { inList[x.id] = true; });
+  (shownList || []).forEach(function (x) { inList[x.id] = true; });
   var gone = list ? xs.filter(function (e) { return e.s && !inList[e.x]; }) : [];          // started, no longer in the list (041-3; AR N1)
   var run = add(sc, 'div', 'wkrun');
   var rtx = add(run, 'div', 'tx');
-  add(rtx, 'b', '', 'Started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + (list ? ' · ' + nDone + ' of ' + (list.length + gone.length) + ' done' : ''));
+  add(rtx, 'b', '', 'Started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + (list ? ' · ' + nDone + ' of ' + (shownList.length + gone.length) + ' done' : ''));
   add(rtx, 'span', '', 'Tap Start when you begin one, and Done when you finish it. Change a number only if today is different.');
   if (state.wk.note) { var n = add(sc, 'div', 'munote' + (state.wk.bad ? ' bad' : ''), state.wk.note); n.id = 'wknote'; }
   if (!list) {
@@ -3616,11 +3673,13 @@ function renderMyEx(sc, add) {
   } else {
     if (state.wk.lastXFailed) add(sc, 'div', 'munote', 'Your numbers from last time could not be read on this phone just now, so the rows show your starting numbers.').id = 'xwlastbad';
     if (!list.length) add(sc, 'div', 'wknone', 'Your exercise list is empty. Add exercises in My usual ones, under Exercises.').id = 'xwempty';
+    else if (!shownList.length) add(sc, 'div', 'wknone', 'None of this routine’s exercises is on your list any more. You can add one from your list below.').id = 'xwrnone';     // 042
     var grp = null, glast = null;
-    list.forEach(function (x) {
+    shownList.forEach(function (x) {
       if (grp === null || x.g !== glast) { grp = add(sc, 'div', 'xwgrp'); glast = x.g; }
       xRowDraw(grp, add, w, x);
     });
+    if (state.wk.lastX !== undefined) xAddDraw(sc, add, list, shownList);                          // 042
   }
   // Started, but no longer in the list (stopped using, or changed in another copy meanwhile): still shown and still sent.
   if (gone.length) {
@@ -3705,6 +3764,8 @@ function xInput(t) {
   storeDraft(false);
 }
 function xClick(t, w) {
+  if (t.id === 'xwadd') { state.wk.xpick = true; wkRedraw('', false); return; }                  // 042
+  if (t.id === 'xwaddcancel') { state.wk.xpick = false; wkRedraw('', false); return; }
   var id = t.getAttribute('data-x');
   if (!id) return;
   var e = xEntry(w, id);
@@ -3752,6 +3813,13 @@ function xClick(t, w) {
     return;
   }
   if (t.classList.contains('xwopen')) { state.wk.xopen = state.wk.xopen === id ? null : id; wkRedraw('', false); return; }
+  if (t.classList.contains('xwpick')) {                                  // added for today (042, G042-3)
+    if (!xById(id)) { wkRedraw('', false); return; }
+    w.xadd = (Array.isArray(w.xadd) ? w.xadd : []).filter(function (y) { return y !== id; }).concat([id]).slice(0, EXERCISES_MAX);
+    state.wk.xpick = false;
+    wkTouch(); storeDraft(true); wkRedraw('', false); shieldTaps(TAP_SHIELD_MS);
+    return;
+  }
   if (t.classList.contains('xwbike')) {
     if (!e) e = xNew(w, x);
     if (!e) return;
@@ -3804,7 +3872,7 @@ function endWorkout() {
                            : 'The move you are on is not in the list yet: tap ' + okWord(w.edit) + ', or Cancel, then End workout.', true);
     return;
   }
-  if (run.kind === MY_EX) { var xbad = xBad(w); if (xbad) { wkRedraw(xbad, true); return; } }          // 041
+  if (myEx(run)) { var xbad = xBad(w); if (xbad) { wkRedraw(xbad, true); return; } }          // 041
   var now = new Date();
   // Begun on a day that is now over: asked once more, since its end is the moment of the tap (028-3; Agent AE, N6).
   var pzE = pauseEnd(run, w);
@@ -3832,7 +3900,7 @@ function endWorkout() {
   if (moves.length) endV.moves = moves;
   if (breaks.length) endV.breaks = breaks;
   if (outN.length) endV.leftOut = outN;                                                 // 038
-  var xe = run.kind === MY_EX ? xEndRows(run, w, now) : null;                           // 041 (G041-6)
+  var xe = myEx(run) ? xEndRows(run, w, now) : null;                           // 041 (G041-6)
   if (xe && xe.rows.length) endV.xrows = xe.rows;
   var endOut = { key: endV.key, seq: endV.seq, status: 'waiting', payload: payloadFor(endV) };
   var bar = { id: null, date: dateStr(now), time: timeStr(now), undone: false, test: run.test, screen: 'Intraday',
@@ -3845,7 +3913,8 @@ function endWorkout() {
   if (w && msOk(w.pausedAt)) { bar.ended.pausedAt = w.pausedAt; bar.ended.pausedI = w.pausedI; }
   if (w && Array.isArray(w.out) && w.out.length) bar.ended.out = clone(w.out);           // 038
   if (wkCur(w)) bar.ended.cur = w.cur;                                                   // 038-2 (AO F1)
-  if (xe && xe.rows.length) bar.ended.xs = xe.xs;                                        // 041 (G041-7)
+  if (xe && (xe.rows.length || xe.xs.length)) bar.ended.xs = xe.xs;     // 042-2: also with none started (AS F1)
+  if (xe && w && Array.isArray(w.xadd) && w.xadd.length) bar.ended.xadd = clone(w.xadd);     // and the ones added for today (042-2, AS F1)                                        // 041 (G041-7)
   if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
   var gen0 = { running: state.gen.running, wk: state.gen[KEY_WK] };
   var ed0 = state.edits[KEY_WK] || 0;
@@ -4582,6 +4651,7 @@ function openUsuals(kind) {
   window.scrollTo(0, 0);
   loadRoutines().then(function () { if (state.mu && state.mu.view === 'list') muRedraw(null); });     // 034
   loadExercises().then(function () { if (state.mu && state.mu.view === 'list') muRedraw(null); });    // 040
+  loadXRoutines().then(function () { if (state.mu && state.mu.view === 'list') muRedraw(null); });    // 042
 }
 function closeUsuals() {
   var from = state.mu ? state.mu.from : null;
@@ -4624,9 +4694,11 @@ function renderUsuals() {
   back.type = 'button'; back.id = 'muback';
   var ttl = m.view === 'list' ? 'My usual ones' : m.view === 'redit' ? (m.id ? 'Change ' + m.origName : 'New routine') :
             m.view === 'xedit' ? (m.id ? 'Change an exercise' : 'New exercise') :
+            m.view === 'xredit' ? (m.id ? 'Change ' + m.origName : 'New routine') :
             (m.id ? 'Change ' + m.origName : (m.kind === 'Shake' ? 'New shake' : 'New medicine set'));
   if (m.view === 'redit') locked = routinesLocked();     // 034: the usual ones' state does not stop routines
   if (m.view === 'xedit') locked = exercisesLocked();    // 040: nor exercises
+  if (m.view === 'xredit') locked = xroutinesLocked() || exercisesLocked();    // 042
   add(bar, 'span', 'muttl', ttl).id = 'muttl';
   if (m.note) { var n = add(sc, 'div', 'munote' + (m.bad ? ' bad' : ''), m.note); n.id = 'munote'; }
   if (locked) { var l = add(sc, 'div', 'munote bad', locked); l.id = 'mulocked'; }
@@ -4674,11 +4746,13 @@ function renderUsuals() {
       var ax = add(sc, 'button', 'muadd', '+ Add an exercise');
       ax.type = 'button'; ax.id = 'muadd-Exercise';
     }
+    xrPartDraw(sc, add);                                                                           // 042
     add(sc, 'div', 'hint', 'A change counts from now on. Entries already saved keep what they recorded.').style.marginTop = '12px';
     return;
   }
   if (m.view === 'redit') { drawRoutineEdit(sc, add, m, locked); return; }     // 034
   if (m.view === 'xedit') { drawExerciseEdit(sc, add, m, locked); return; }    // 040
+  if (m.view === 'xredit') { drawXRoutineEdit(sc, add, m, locked); return; }   // 042
   // Change or New
   var kind = m.kind;
   add(sc, 'h3', '').appendChild(document.createTextNode('Name'));
@@ -4765,6 +4839,9 @@ function wireUsuals() {
     if (m.view === 'list' && t.classList.contains('muxchg')) { openExerciseEdit(t.getAttribute('data-id')); return; }     // 040
     if (m.view === 'list' && t.id === 'muadd-Exercise') { openExerciseEdit(null); return; }
     if (m.view === 'xedit') { exerciseTap(t); return; }
+    if (m.view === 'list' && t.classList.contains('muxrchg')) { openXRoutineEdit(t.getAttribute('data-id')); return; }     // 042
+    if (m.view === 'list' && t.id === 'muadd-XRoutine') { openXRoutineEdit(null); return; }
+    if (m.view === 'xredit') { xroutineTap(t); return; }
     if (m.view === 'list') {
       if (usualsLocked()) return;
       if (t.classList.contains('muchg')) { openUsualEdit(t.getAttribute('data-kind'), t.getAttribute('data-id')); return; }
@@ -4799,6 +4876,7 @@ function wireUsuals() {
       return;
     }
     if (m.view === 'xedit') { if (t.id === 'muxname') { m.name = t.value; muxReads(); } return; }     // 040
+    if (m.view === 'xredit') { if (t.id === 'muxrname') m.name = t.value; return; }                     // 042
     if (m.view !== 'edit') return;
     if (t.id === 'muname') { m.name = t.value; return; }
     var row = t.closest ? t.closest('.murow') : null;
@@ -5406,6 +5484,368 @@ function rtSeedDone() {
   if (rtSeedAgain) { rtSeedAgain = false; seedRoutines(); }
 }
 
+// ------------------------------------------------------------------ routines from the list (042; D335, D338, D339)
+//
+// His routines of the new kind: a name and exercises ticked from his list (sketch 2 of 2026-11-29). Kept on the phone under
+// "xroutines" { list, removed }, each { id: "xroutine-" + 12 letters or digits, version, name, xs: [exercise IDs], savedAt };
+// a routine holds no numbers (D335, G042-2). Each is its own choice under Workout, first (D338); its exercises are shown in
+// the list's order, those no longer in use left out (G042-5). Every version is copied to the Usual ones tab as "Workout
+// routine" (G042-8). The old routines (034, kv "routines") are kept and not shown (D334, G042-7).
+var XROUTINE_ID = /^xroutine-[a-z0-9]{12}$/;
+var XROUTINES_MAX = 100;
+var XROUTINES_UNREAD = 'Your routines could not be read on this phone just now, so they can’t be shown or changed. Close the page and open it again; if this stays, tell Claude.';
+var OTHER_COPY_XROUTINES = 'Your routines were changed in another open copy of the day log just now, so this shows the latest. ' +
+                           'If a change of yours is missing, make it again. ' + CLOSE_OTHER;
+function xroutineOk(r) {
+  return isObj(r) && typeof r.id === 'string' && XROUTINE_ID.test(r.id) && isNum(r.version) && r.version === Math.floor(r.version) &&
+         r.version >= 1 && r.version <= USUAL_VERSION_MAX && typeof r.name === 'string' && r.name.length >= 1 && r.name.length <= USUAL_NAME_TYPED_MAX + 20 &&
+         Array.isArray(r.xs) && r.xs.length >= 1 && r.xs.length <= EXERCISES_MAX && r.xs.every(function (id) { return typeof id === 'string' && EXERCISE_ID.test(id); }) &&
+         noneOr(r.savedAt, function (t) { return typeof t === 'string'; });
+}
+function xroutinesOk(v) {
+  if (!(isObj(v) && Array.isArray(v.list) && v.list.length <= XROUTINES_MAX && v.list.every(xroutineOk) &&
+        noneOr(v.removed, function (rm) { return Array.isArray(rm) && rm.length <= REMOVED_MAX && rm.every(xroutineOk); }))) return false;
+  var ids = {};
+  return v.list.every(function (r) { if (ids[r.id] || !cleanTyped(r.name)) return false; ids[r.id] = true; return true; });
+}
+function xrRead(v) {
+  var ok = v === undefined || xroutinesOk(v);
+  return { read: true, ok: ok, value: v === undefined ? { list: [], removed: [] } : (ok ? clone(v) : null), known: stable(v) };
+}
+function loadXRoutines() {
+  return DL.get('kv', 'xroutines').then(function (v) { state.xr = xrRead(v); },
+                                         function () { state.xr = { read: false, ok: false, value: null, known: null }; });
+}
+function catchUpXRoutines() {
+  if (!state.xr || muBusy || state.noStorage) return Promise.resolve();
+  return DL.get('kv', 'xroutines').then(function (v) {
+    if (muBusy || !state.xr || stable(v) === state.xr.known) return;
+    state.xr = xrRead(v);
+    if (state.mu && state.mu.view === 'xredit') { muList(OTHER_COPY_XROUTINES, true); render(); window.scrollTo(0, 0); }
+    else if (state.mu && state.mu.view === 'list') muRedraw(null);
+    render();
+  }, function () { /* read again next time */ });
+}
+function xroutinesLocked() {
+  if (state.noStorage) return 'This phone’s storage could not be opened, so your routines can’t be changed just now. Close the page and open it again; if it keeps happening, tell Claude.';
+  if (!state.xr) return 'Reading your routines…';
+  if (!state.xr.read) return XROUTINES_UNREAD;
+  if (!state.xr.ok) return 'The routines stored on this phone cannot be read, so they can’t be shown or changed here. Tell Claude.';
+  return '';
+}
+function xrById(id) {
+  if (!state.xr || !state.xr.ok || !state.xr.value) return null;
+  return state.xr.value.list.filter(function (r) { return r.id === id; })[0] || null;
+}
+// A routine's exercises still in use, in the list's order (G042-1, G042-5).
+function xrPlan(r) {
+  var l = xList();
+  if (!l || !r) return [];
+  var want = {};
+  r.xs.forEach(function (id) { want[id] = true; });
+  return l.filter(function (x) { return want[x.id]; }).map(function (x) { return x.id; });
+}
+// The routines offered under Workout: not while an entry is being changed, and only with an exercise still in use.
+function xrChoices() {
+  if (fixOn('Intraday') || !state.xr || !state.xr.ok || !state.xr.value) return [];
+  return state.xr.value.list.filter(function (r) { return xrPlan(r).length > 0; });
+}
+var xrChoiceSig = null;
+function drawXrChoices() {
+  var list = xrChoices();
+  var sig = JSON.stringify(list.map(function (r) { return [r.id, r.name, xrPlan(r).length]; }));
+  if (sig === xrChoiceSig) return;
+  xrChoiceSig = sig;
+  var c = el('c-Workout');
+  Array.prototype.slice.call(c.querySelectorAll('.xrchoice')).forEach(function (b) { b.parentNode.removeChild(b); });
+  var first = c.querySelector('.choice:not(.rtchoice)');
+  list.forEach(function (r) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'choice xrchoice';
+    b.setAttribute('data-xr', r.id); b.setAttribute('data-name', r.name); b.setAttribute('aria-pressed', 'false');
+    var t = document.createElement('span'); t.className = 'cn'; t.textContent = r.name; b.appendChild(t);
+    var n = xrPlan(r).length;
+    var s2 = document.createElement('span'); s2.className = 'cc'; s2.textContent = 'routine, ' + n + (n === 1 ? ' exercise' : ' exercises') + ', Start and Done on each'; b.appendChild(s2);
+    var k = document.createElement('span'); k.className = 'chk'; k.textContent = '✓'; b.appendChild(k);
+    c.insertBefore(b, first);
+  });
+}
+// A My Exercises workout: the whole list ("My Exercises"), or a routine's (under its name). A workout started from a routine
+// keeps the routine's ID, its name then and its exercises then (xr, xname, xplan); it is one only while its kind is still that
+// name, as the old routines' plan (035): its kind changed in Change this entry, it is no longer one.
+function xrRun(r) { return !!r && typeof r.xr === 'string' && Array.isArray(r.xplan) && typeof r.xname === 'string' && r.xname === r.kind; }
+function myEx(r) { return !!r && (r.kind === MY_EX || xrRun(r)); }
+function xTidy(t) { return typeof t === 'string' && /^[0-9]+$/.test(t) ? String(Number(t)) : t; }
+// The latest start or end of a workout's exercises (s, sa, e, ea, as on the screen and in the rows kept): a workout can't end
+// before it (042-2, AS W2).
+function xLast(xs) {
+  var out = null;
+  (Array.isArray(xs) ? xs : []).forEach(function (e) {
+    if (!e || !hmOk(e.s) || !msOk(e.sa)) return;
+    var ended = hmOk(e.e) && msOk(e.ea), at = ended ? e.ea : e.sa;
+    if (!out || at > out.at) out = { at: at, time: ended ? e.e : e.s, ended: ended };
+  });
+  return out;
+}
+function xLastWords(xl, how) {
+  return 'An exercise of this workout ' + (xl.ended ? 'ended' : 'started') + ' at ' + ampm(xl.time) + ', so the workout can’t end before that. ' + how;
+}
+// The rows of a workout: the whole list; or a routine's exercises, those touched in it and those added for today (G042-3).
+function xShown(r, w, list) {
+  if (!xrRun(r)) return list;
+  var want = {};
+  r.xplan.forEach(function (id) { want[id] = true; });
+  (w && Array.isArray(w.xs) ? w.xs : []).forEach(function (e) { want[e.x] = true; });
+  (w && Array.isArray(w.xadd) ? w.xadd : []).forEach(function (id) { want[id] = true; });
+  return list.filter(function (x) { return want[x.id]; });
+}
+function xAddDraw(sc, add, list, shownList) {
+  if (!xrRun(state.running)) return;
+  var on = {};
+  shownList.forEach(function (x) { on[x.id] = true; });
+  var rest = list.filter(function (x) { return !on[x.id]; });
+  if (!rest.length) return;
+  if (!state.wk.xpick) {
+    var b = add(sc, 'button', 'xwaddb', '+ Add an exercise from my list');
+    b.type = 'button'; b.id = 'xwadd';
+    return;
+  }
+  var box = add(sc, 'div', 'xwpickbox'); box.id = 'xwpickbox';
+  add(box, 'b', '', 'Add which one, for today?');
+  rest.forEach(function (x) {
+    var p = add(box, 'button', 'xwpick', x.name);
+    p.type = 'button'; p.setAttribute('data-x', x.id);
+  });
+  var c = add(box, 'button', 'btn quiet', 'Cancel'); c.type = 'button'; c.id = 'xwaddcancel';
+}
+// My usual ones: the part "Routines" in the list, and the routine screen (sketch 2).
+function xrPartDraw(sc, add) {
+  add(sc, 'h3', '', 'Routines');
+  var xl = xroutinesLocked() || (exercisesLocked() ? 'Your routines can’t be shown or changed until your exercises can be read.' : '');
+  if (xl) { var l = add(sc, 'div', state.xr && state.ex ? 'munote bad' : 'ucard none', xl); l.id = 'muxrlocked'; return; }
+  if (!state.xr.value.list.length) add(sc, 'div', 'ucard none', 'No routines yet.');
+  state.xr.value.list.forEach(function (r) {
+    var card = add(sc, 'div', 'ucard');
+    card.setAttribute('data-id', r.id);
+    var t = add(card, 'div', '');
+    add(t, 'div', 'un', r.name);
+    var plan = xrPlan(r), names = plan.map(function (id) { var x = xById(id); return x ? x.name : ''; });
+    add(t, 'div', 'uc', plan.length ? (plan.length === 1 ? '1 exercise: ' : plan.length + ' exercises: ') + names.join(', ')
+                                    : 'None of its exercises is on your list any more. Change it to use it.');
+    var c = add(card, 'button', 'btn muxrchg', 'Change');
+    c.type = 'button'; c.setAttribute('data-id', r.id);
+  });
+  if (!exercisesLocked() && state.ex.value.list.length) {
+    var a = add(sc, 'button', 'muadd', '+ New routine');
+    a.type = 'button'; a.id = 'muadd-XRoutine';
+  }
+}
+function openXRoutineEdit(id) {
+  if (xroutinesLocked() || exercisesLocked()) return;
+  var r = id ? xrById(id) : null;
+  if (id && !r) return;
+  var on = {};
+  if (r) xrPlan(r).forEach(function (x) { on[x] = true; });
+  state.mu = { view: 'xredit', from: state.mu ? state.mu.from : 'Workout', id: r ? r.id : null, base: r ? r.version : 0,
+               origName: r ? r.name : '', orig: r ? clone(r) : null, name: r ? r.name : '', on: on, ask: false, note: '', bad: false, rev: muRev() };
+  render();
+  window.scrollTo(0, 0);
+}
+function drawXRoutineEdit(sc, add, m, locked) {
+  add(sc, 'h3', '', 'Name');
+  var nm = add(sc, 'input', 'box line');
+  nm.id = 'muxrname'; nm.type = 'text'; nm.maxLength = USUAL_NAME_TYPED_MAX; nm.autocomplete = 'off';
+  nm.placeholder = 'Name, like Upper body';          // the made-up example of the old routines (034), already in the page
+  nm.value = m.name;
+  add(sc, 'h3', '', 'Tick the exercises in it');
+  var grp = null, glast = null, n = 0;
+  (xList() || []).forEach(function (x) {
+    if (grp === null || x.g !== glast) { grp = add(sc, 'div', 'xgrp'); glast = x.g; }
+    var b = add(grp, 'button', 'xrtk' + (m.on[x.id] ? ' on' : ''));
+    b.type = 'button'; b.setAttribute('data-x', x.id); b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', m.on[x.id] ? 'true' : 'false');
+    add(b, 'span', 'cb', m.on[x.id] ? '✓' : '');
+    add(b, 'span', 'nm', x.name);
+    if (m.on[x.id]) n++;
+  });
+  add(sc, 'div', 'xrcount', n + ' ticked').id = 'muxrcount';
+  var sv = add(sc, 'button', 'save', m.id ? 'Save changes to ' + m.origName : 'Save routine');
+  sv.type = 'button'; sv.id = 'muxrsave';
+  if (locked) sv.disabled = true;
+  var cn = add(sc, 'button', 'btn quiet wide', 'Cancel');
+  cn.type = 'button'; cn.id = 'mucancel';
+  if (m.id && !locked) {
+    if (!m.ask) {
+      var st = add(sc, 'button', 'mustop', 'Stop using ' + m.origName);
+      st.type = 'button'; st.id = 'muxrstop';
+      add(sc, 'div', 'hint', m.origName + ' comes off your routines. Your sheet keeps it, marked removed.').id = 'muxrgone';
+    } else {
+      var ask = add(sc, 'div', 'muask');
+      ask.id = 'muxrask';
+      add(ask, 'b', '', 'Stop using ' + m.origName + '?');
+      ask.appendChild(document.createTextNode(' It comes off your routines. Your sheet keeps it, marked removed.'));
+      var bs = add(ask, 'div', 'muaskbtns');
+      var y = add(bs, 'button', 'btn muyes', 'Yes, stop using it'); y.type = 'button'; y.id = 'muxryes';
+      var no = add(bs, 'button', 'btn quiet', 'No'); no.type = 'button'; no.id = 'muxrno';
+    }
+  }
+}
+function xroutineTap(t) {
+  var m = state.mu;
+  if (t.classList.contains('xrtk')) {
+    var id = t.getAttribute('data-x');
+    if (m.on[id]) delete m.on[id]; else m.on[id] = true;
+    m.note = ''; muRedraw(null); return;
+  }
+  if (t.id === 'muxrsave') { xroutineSave(); return; }
+  if (t.id === 'muxrstop') { m.ask = true; m.note = ''; muRedraw(null); return; }
+  if (t.id === 'muxrno') { m.ask = false; muRedraw(null); return; }
+  if (t.id === 'muxryes') { xroutineStop(); return; }
+}
+function newXRoutineId(v) {
+  var used = {};
+  v.list.concat(Array.isArray(v.removed) ? v.removed : []).forEach(function (r) { used[r.id] = true; });
+  var id;
+  do {
+    var s = '';
+    for (var i = 0; i < 12; i++) s += 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random() * 36));
+    id = 'xroutine-' + s;
+  } while (used[id]);
+  return id;
+}
+function xroutineSave() {
+  var m = state.mu;
+  if (!m || m.view !== 'xredit' || muBusy) return;
+  if (xroutinesLocked() || exercisesLocked()) { muRedraw(null); return; }
+  var name = cleanTyped(m.name), list = state.xr.value.list, err = '';
+  var xs = (xList() || []).filter(function (x) { return m.on[x.id]; }).map(function (x) { return x.id; });
+  if (!name) err = 'Give the routine a name.';
+  else if (name.length > USUAL_NAME_TYPED_MAX) err = 'A name can be up to ' + USUAL_NAME_TYPED_MAX + ' characters.';
+  else if (list.some(function (r) { return r.id !== m.id && nameKey(r.name) === name.toLowerCase(); })) err = 'You already have a routine called ' + name + '. Pick another name.';
+  else if (['walk', 'my exercises', 'made up as i go', 'make it up as i go'].indexOf(name.toLowerCase()) >= 0) err = '“' + name + '” can’t be used as a routine’s name, because Workout already offers it.';
+  else if (!xs.length) err = 'Tick at least one exercise.';
+  else if (!m.id && list.length >= XROUTINES_MAX) err = 'You can keep up to ' + XROUTINES_MAX + ' routines. Stop using one first.';
+  if (err) { m.note = err; m.bad = true; muRedraw(null); window.scrollTo(0, 0); return; }
+  var o = m.orig;
+  if (m.id && o && name === o.name && JSON.stringify(xrPlan(o)) === JSON.stringify(xs)) {
+    muList('Nothing was changed, so nothing was saved.'); render(); window.scrollTo(0, 0); return;
+  }
+  var stamp = DL.stampNow();
+  writeXRoutines(function (v) {
+    if (m.id) {
+      var i = -1;
+      v.list.forEach(function (r, j) { if (r.id === m.id) i = j; });
+      if (i < 0 || v.list[i].version !== m.base) return null;
+      v.list[i] = { id: m.id, version: m.base + 1, name: name, xs: xs, savedAt: stamp };
+    } else v.list.push({ id: newXRoutineId(v), version: 1, name: name, xs: xs, savedAt: stamp });
+    return v;
+  }, function (wrote) {
+    if (!wrote) { muList(OTHER_COPY_XROUTINES, true); render(); window.scrollTo(0, 0); return; }
+    muList(m.id ? 'Saved. ' + name + ' is changed from now on.' : 'Saved. ' + name + ' is in your routines, and under Workout.');
+    render(); window.scrollTo(0, 0);
+  });
+}
+function xroutineStop() {
+  var m = state.mu;
+  if (!m || m.view !== 'xredit' || !m.id || muBusy) return;
+  if (xroutinesLocked()) { muRedraw(null); return; }
+  var stamp = DL.stampNow(), gone = m.origName;
+  writeXRoutines(function (v) {
+    var i = -1;
+    v.list.forEach(function (r, j) { if (r.id === m.id) i = j; });
+    if (i < 0 || v.list[i].version !== m.base) return null;
+    var r = clone(v.list[i]);
+    v.list.splice(i, 1);
+    r.version = r.version + 1; r.savedAt = stamp;
+    v.removed = v.removed.concat([r]);
+    return v;
+  }, function (wrote) {
+    if (!wrote) { muList(OTHER_COPY_XROUTINES, true); render(); window.scrollTo(0, 0); return; }
+    muList('Done. ' + gone + ' is off your routines.');
+    render(); window.scrollTo(0, 0);
+  });
+}
+// One storage step for "xroutines", compared first with what this page last read (as writeExercises).
+function writeXRoutines(make, done) {
+  if (muBusy) return;
+  muBusy = true;
+  var known = state.xr ? state.xr.known : null, got, wrote = null, refused = false;
+  DL.db().then(function (d) {
+    return new Promise(function (resolve, reject) {
+      var t = d.transaction(['kv'], 'readwrite');
+      var s = t.objectStore('kv');
+      var q = s.get('xroutines');
+      q.onsuccess = function () {
+        got = q.result;
+        if (stable(got) !== known) { refused = true; return; }
+        var base = got === undefined ? { list: [], removed: [] } : clone(got);
+        if (!Array.isArray(base.removed)) base.removed = [];
+        wrote = make(base);
+        if (!wrote) return;
+        if (!xroutinesOk(wrote)) { wrote = null; throw new Error('not a readable value'); }
+        s.put(wrote, 'xroutines');
+      };
+      t.oncomplete = function () { resolve(); };
+      t.onerror = function () { reject(t.error || new Error('storage error')); };
+      t.onabort = function () { reject(t.error || new Error('storage aborted')); };
+    });
+  }).then(function () {
+    muBusy = false;
+    if (refused) { state.xr = xrRead(got); done(null); return; }
+    if (wrote) { state.xr = { read: true, ok: true, value: clone(wrote), known: stable(wrote) }; tellKept(); kick(); }
+    done(wrote);
+  }, function () {
+    muBusy = false;
+    if (state.mu) {
+      state.mu.note = 'Not saved: this phone could not write to its own storage just now. Try again; if it keeps happening, tell Claude.';
+      state.mu.bad = true;
+      muRedraw(null);
+      window.scrollTo(0, 0);
+    }
+  });
+}
+// Routines to the sheet's Usual ones tab (G042-8): each version once per kind of link, as the old routines (034), with the
+// names of its exercises one per line.
+var xrSeeding = false, xrSeedAgain = false;
+function seedXRoutines() {
+  var link = state.link;
+  if (!link || state.noStorage) return;
+  if (xrSeeding) { xrSeedAgain = true; return; }
+  xrSeeding = true;
+  var which = link.test ? 'test' : 'real';
+  var flagOf = function (r) { return 'xroutineSent-' + r.id + '-v' + r.version + '-' + which; };
+  Promise.all([DL.get('kv', 'xroutines'), DL.get('kv', 'exercises')]).then(function (a) {
+    var v = a[0], ex = a[1];
+    if (v === undefined || !xroutinesOk(v)) return null;
+    if (ex === undefined || !exercisesOk(ex)) return null;                 // sent once the exercises' names can be read (042-2, AS N5)
+    var names = {};
+    ex.list.concat(ex.removed || []).forEach(function (x) { names[x.id] = x.name; });
+    var all = v.list.map(function (r) { return { r: r, st: 'current' }; })
+      .concat((v.removed || []).map(function (r) { return { r: r, st: 'removed' }; }));
+    if (!all.length) return null;
+    return Promise.all(all.map(function (q) { return DL.get('kv', flagOf(q.r)); })).then(function (got) {
+      var toSend = all.filter(function (q, i) { return !got[i]; });
+      if (!toSend.length) return null;
+      var stamp = DL.stampNow();
+      return DL.run(['outbox', 'kv'], 'readwrite', function (s) {
+        toSend.forEach(function (q) {
+          var r = q.r;
+          var nm = r.xs.map(function (id) { return names[id] || id; });
+          var fields = { 'Kind': 'Workout routine', 'Name': r.name, 'Contents': nm.join('\n'), 'Saved at': typeof r.savedAt === 'string' && r.savedAt ? r.savedAt : stamp };
+          s.outbox.put({ key: r.id + ':' + r.version + ':' + which, seq: nextSeq(), status: 'waiting',
+                         payload: { kind: 'usual', test: !!link.test, id: r.id, version: r.version, state: q.st, fields: fields,
+                                    app: { page: PAGE_VERSION, routine: { kind: 'Workout routine', name: r.name,
+                                                                          exercises: r.xs.map(function (id) { return { id: id, name: names[id] || '' }; }) } } } });
+          s.kv.put(true, flagOf(r));
+        });
+      }).then(function () { return DL.sendWaiting(); });
+    });
+  }).then(function () { xrSeedDone(); }, function () { xrSeedDone(); });
+}
+function xrSeedDone() {
+  xrSeeding = false;
+  refreshStatus();
+  if (xrSeedAgain) { xrSeedAgain = false; seedXRoutines(); }
+}
 // ------------------------------------------------------------------ the exercise list (040; R139, R146; D316, D317, D320, D322)
 //
 // His own list of exercises, each with the boxes it shows in a workout. Kept on the phone under "exercises"
@@ -5485,9 +5925,10 @@ function catchUpExercises() {
     if (muBusy || !state.ex || stable(v) === state.ex.known) return;
     state.ex = exRead(v);
     if (state.mu && state.mu.view === 'xedit') { muList(OTHER_COPY_EXERCISES, true); render(); window.scrollTo(0, 0); }
-    else if (state.mu && state.mu.view === 'list') muRedraw(null);
+    else if (state.mu && (state.mu.view === 'list' || state.mu.view === 'xredit')) muRedraw(null);     // 042: xredit
     drawListAsk();
-    if (state.wk && state.running && state.running.kind === MY_EX) wkRedraw(state.wk.note, state.wk.bad);     // 041
+    render();                                                                  // the routines under Workout (042)
+    if (state.wk && state.running && myEx(state.running)) wkRedraw(state.wk.note, state.wk.bad);     // 041
   }, function () { /* read again next time */ });
 }
 function exercisesLocked() {
@@ -5921,6 +6362,7 @@ function kick() {
   seedUsuals();
   seedRoutines();                    // 034
   seedExercises();                   // 040
+  seedXRoutines();                   // 042
   // Chrome's background send covers the page being closed before its own send
   // finished; the worker waits 20 seconds first, so it finds nothing left to
   // send when the page's send got through. It is asked for only when something
@@ -6542,13 +6984,15 @@ function renderIntraday() {
   el('mu-Workout').hidden = fixOn('Intraday');                          // 034 (G034-7), as under Shake and Medicine
   // A kind kept from an earlier page (G028-6), or recorded in the entry being changed, is offered as its own choice.
   drawRoutineChoices();                                                                             // 035
-  var xk = dr.workout && dr.workout.kind && !dr.workout.rt && WORKOUT_KINDS.indexOf(dr.workout.kind) < 0 ? dr.workout.kind : null;
+  drawXrChoices();                                                                                  // 042
+  var xk = dr.workout && dr.workout.kind && !dr.workout.rt && !dr.workout.xr && WORKOUT_KINDS.indexOf(dr.workout.kind) < 0 ? dr.workout.kind : null;
   var xb = el('wk-extra');
   xb.hidden = !xk;
   if (xk) { xb.setAttribute('data-name', xk); xb.querySelector('.cn').textContent = xk; }
   Array.prototype.forEach.call(document.querySelectorAll('#p-Workout .choice'), function (c) {
     var on = !!dr.workout && (c.getAttribute('data-rt') ? dr.workout.rt === c.getAttribute('data-rt')
-                                                        : !dr.workout.rt && dr.workout.kind === c.getAttribute('data-name'));     // 035
+                              : c.getAttribute('data-xr') ? dr.workout.xr === c.getAttribute('data-xr')                       // 042
+                              : !dr.workout.rt && !dr.workout.xr && dr.workout.kind === c.getAttribute('data-name'));     // 035
     c.classList.toggle('on', on);
     c.setAttribute('aria-pressed', on ? 'true' : 'false');
     if (c.id !== 'wk-extra' && (c.getAttribute('data-rt') || c.getAttribute('data-name') === MADE_UP)) c.hidden = !on;     // 041 (D332)
@@ -6582,7 +7026,7 @@ function renderIntraday() {
     var pzE2 = pauseEnd(r, wkOf(r));
     rt.textContent = dr.endTick
       ? (pzE2 !== null && !dr.edited ? 'The workout ends at ' + hmAt(pzE2) + ', when you paused, when you tap Save'
-                          : (r.kind === 'Walk' ? 'The walk' : 'The workout') + ' ends at the time at the top when you tap Save') + (mn ? ', with its ' + movesCount(mn) : '') + (r.kind === MY_EX && xStarted(wkOf(r)) ? ', with its ' + xCount(xStarted(wkOf(r))) : '') +
+                          : (r.kind === 'Walk' ? 'The walk' : 'The workout') + ' ends at the time at the top when you tap Save') + (mn ? ', with its ' + movesCount(mn) : '') + (myEx(r) && xStarted(wkOf(r)) ? ', with its ' + xCount(xStarted(wkOf(r))) : '') +
         (rleft ? '; ' + movesCount(rleft) + ' not done will be left out' : '') + '.'
       : r.kind === 'Walk' ? 'Walk started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + '. Tap End walk when you finish.'
       : pz ? runName(r.kind) + ' paused since ' + whenOf(dateStr(new Date(pz)), timeStr(new Date(pz)), dateStr(new Date())) +
@@ -6590,7 +7034,7 @@ function renderIntraday() {
              '. Tap Open to resume or end it.'
       : rpl ? runName(r.kind) + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + ', ' + (rpl.length - rleft) + ' of ' + rpl.length + ' done' +
               '. Tap Open to tap through it; End workout when you finish.'
-      : r.kind === MY_EX ? r.kind + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) +
+      : myEx(r) ? r.kind + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) +
                            (xStarted(wkOf(r)) ? ', ' + xCount(xStarted(wkOf(r))) + ' so far' : '') + '. Tap Open for your exercises; End workout when you finish.'     // 041
       : runName(r.kind) + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + (mn ? ', ' + movesCount(mn) + ' so far' : '') +
         '. Tap Open to add your moves; End workout when you finish.';
@@ -6828,15 +7272,15 @@ function buildButtons() {
       if (!kind) return;
       if (kind === 'Walk' && fixOn('Intraday') && fixHasMoves()) { showNote('This workout has moves, so it can’t be changed to a walk.'); return; }     // 028-3 (Agent AE, N5)
       if (kind === 'Walk' && fixOn('Intraday') && fixHasBreaks()) { showNote('This workout has breaks, so it can’t be changed to a walk.'); return; }     // 033-2 (AJ F1)
-      if (kind !== MY_EX && fixOn('Intraday') && fixHasXs()) { showNote('This workout has exercises started, so it can’t be changed to another kind.'); return; }     // 041
-      if (kind !== MY_EX && fixOn('Intraday') && state.fix.orig['Workout'] === MY_EX && state.fix.orig['Workout ended'] !== undefined) {     // 041-3 (AR W2)
-        showNote('A My Exercises workout that has ended can’t be changed to another kind.'); return;
+      if (fixOn('Intraday') && kind !== state.fix.orig['Workout'] && (fixHasXs() || isNum(state.fix.xr0))) {     // 041; 042 (G042-10)
+        showNote('This workout has exercises, so its kind can’t be changed.'); return;
       }
       if (kind === MY_EX && fixOn('Intraday') && (fixHasMoves() || fixHasBreaks())) { showNote('This workout has moves, so it can’t be changed to My Exercises.'); return; }     // 041
       touch();
       if (!idr().workout) idr().workout = { kind: null };
       idr().workout.kind = kind;
       delete idr().workout.rt;                                           // not a routine (035)
+      delete idr().workout.xr;                                           // nor one from the list (042)
       el('nothing').hidden = true;
       storeDraft(true);
       render();
@@ -6852,6 +7296,21 @@ function buildButtons() {
     if (!idr().workout) idr().workout = { kind: null };
     idr().workout.kind = rr.name;
     idr().workout.rt = rr.id;
+    delete idr().workout.xr;                                           // 042
+    el('nothing').hidden = true;
+    storeDraft(true);
+    render();
+  });
+  el('c-Workout').addEventListener('click', function (e) {             // a routine from the list (042)
+    var b = e.target && e.target.closest ? e.target.closest('.xrchoice') : null;
+    if (!b || fixOn('Intraday')) return;
+    var xr = xrById(b.getAttribute('data-xr'));
+    if (!xr) return;
+    touch();
+    if (!idr().workout) idr().workout = { kind: null };
+    idr().workout.kind = xr.name;
+    idr().workout.xr = xr.id;
+    delete idr().workout.rt;
     el('nothing').hidden = true;
     storeDraft(true);
     render();
@@ -7668,6 +8127,7 @@ function start() {
       render();
       loadRoutines().then(function () { render(); });                  // routines under Workout (035)
       loadExercises().then(function () { render(); });                  // his exercise list (040); the Workout choices (041)
+      loadXRoutines().then(function () { render(); });                  // his routines from the list (042)
       askToKeepStorage();
       if (state.noStorage || missed.length) showUnread(true);
       // A link arriving is taken even then: applyLink reads the stored link itself (Q37).
