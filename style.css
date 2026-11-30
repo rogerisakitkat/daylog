@@ -339,3 +339,30 @@ body.wkopen main > :not(#sc-Workout):not(#status):not(#error):not(#listask) { di
 .askbtns button { flex: 1; text-align: center; padding: 11px; font-size: 15.5px; }
 .askbtns .go { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 10px; font-weight: 700; }
 #muxsave, #muxstop, #muxgone, #muxask, .usuals .munote { overflow-wrap: anywhere; }
+
+/* 041: My Exercises, the workout screen for his exercise list (sketch 3 of 2026-11-29): a group of rows per group of the
+   list; a row not started (white, Start), running (blue, Done, Take back) or done (green, its times; a tap opens it) */
+.xwgrp { margin: 10px 12px 0; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.xw { padding: 10px 12px; border-top: 1px solid var(--line); background: #fff; }
+.xw:first-child { border-top: 0; }
+.xw.run { background: var(--accent-soft); box-shadow: inset 4px 0 0 var(--accent); }
+.xw.done { background: var(--ok-soft); }
+.xwh { display: flex; align-items: center; gap: 10px; }
+.xwn { flex: 1; min-width: 0; font-weight: 700; font-size: 16px; overflow-wrap: anywhere; }
+button.xwn { display: block; text-align: left; background: none; border: 0; padding: 2px 0; color: var(--ink); font: inherit; font-weight: 700; font-size: 16px; }
+.xwok { flex: none; color: var(--ok); font-weight: 700; font-size: 15px; }
+.btn.xwstart, .btn.xwdone { flex: none; padding: 8px 18px; font-size: 15px; }
+.btn.xwdone { background: var(--accent); color: #fff; }
+.xws { margin-top: 4px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.xw.run .xws { color: var(--accent); font-weight: 600; }
+.xw.done .xws { color: var(--ok); }
+.xwlink { background: none; border: 0; padding: 0; margin-left: 4px; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; text-decoration: underline; }
+.xwb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.xwi { width: 3.4em; text-align: center; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 4px; font: inherit; font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.xwi-ss { width: 2.9em; }
+.xwi-lb { width: 4.9em; }
+.xwx { color: var(--muted); font-size: 15px; }
+.xwu { color: var(--muted); font-size: 14.5px; }
+.xwbike { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; border-radius: 18px; padding: 6px 12px; font: inherit; font-size: 14.5px; color: var(--ink); }
+.xwbike.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.xwgone { margin: 14px 12px 0; font-size: 13px; color: var(--muted); }

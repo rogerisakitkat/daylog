@@ -294,7 +294,14 @@
 // "exercises" and arrives by one scan of a picture (a link starting "#list="); nothing is added until "Add them", and an
 // exercise already there, by ID or by name, is left as it is. Every version goes to the sheet's Exercises tab as kind
 // "exercise", laid out like his spreadsheet. Workout and Workout routines are unchanged. Pages before 040 ignore the list.
-var PAGE_VERSION = '040-3';
+// 041 (R142, R143; D314, D315, D331 to D334): the workout screen for his list. Workout offers Walk and "My Exercises" only
+// (Make it up as I go and the routines are kept for a draft, a running workout or an entry being changed that has them, and
+// are otherwise not shown); My usual ones no longer shows Workout routines (kept on the phone and in the sheet). A My
+// Exercises workout shows every exercise of his list as a row with its own boxes, filled from the last time it was done;
+// Start and Done stamp its start and end (both kept to the second); at the end each exercise started goes to the sheet's
+// Workouts tab as kind "workout", one row each, and an Undo of the end sends each again marked "undone". Kept in
+// "draft-workout" as xs; pages before 041 drop xs at their first store of that draft (the way back). Q64 6 fixed.
+var PAGE_VERSION = '041-3';
 var SCREENS = ['Morning', 'Intraday', 'Evening'];
 var SCORE_ROWS = ['Mind', 'Body', 'Balance'];
 var MORNING_SCORES = [{ label: 'Quality', key: 'Sleep quality' }, { label: 'Amount', key: 'Sleep amount' }];
@@ -632,8 +639,10 @@ var LIQUIDS = [{ name: 'Coffee', key: 'coffee', column: 'Coffee' },
 // 028: Workout offers Walk and Make it up as I go (D201, D203); the kinds of R52 other than walks are kinds of move.
 // A walk or workout kept with an older kind (pages up to 026-4) keeps it (G028-6).
 var MADE_UP = 'Made up as I go';                                                   // D204
-var WORKOUT_KINDS = ['Walk', MADE_UP];
-var WORKOUT_WORDS = { 'Walk': ['Walk', 'start and End only'], 'Made up as I go': ['Make it up as I go', 'start with no moves, add them as you go'] };
+var MY_EX = 'My Exercises';                                                        // 041 (D332: his words and capitals)
+var WORKOUT_KINDS = ['Walk', MY_EX, MADE_UP];                                      // 041: Make it up as I go shows only when picked
+var WORKOUT_WORDS = { 'Walk': ['Walk', 'start and End only'], 'My Exercises': ['My Exercises', 'your exercise list, Start and Done on each'],
+                      'Made up as I go': ['Make it up as I go', 'start with no moves, add them as you go'] };
 // The kinds of move (R57 to R59) and the boxes each shows (G032); numbers kept as typed text.
 var MOVE_KINDS = [{ k: 'w', name: 'Weights', boxes: [['sets', 'Sets'], ['reps', 'Reps'], ['lb', 'Pounds'], ['sec', 'Seconds held']], each: true, bike: true },     // bike: 037
                   { k: 'p', name: 'PT', boxes: [['sets', 'Sets'], ['reps', 'Reps'], ['hm', 'Minutes'], ['hs', 'Seconds']], each: true, band: true },     // 032
@@ -1336,7 +1345,8 @@ function kindOk(k, v) {
     return isObj(v) && isDay(v.date) && isHM(v.time) && typeof v.summary === 'string' && noneOr(v.until, isNum) && noneOr(v.fixUntil, isNum) &&
            noneOr(v.savedDate, isDay) && noneOr(v.savedTime, isHM) && optStr(v.id) && optBool(v.undone) &&
            noneOr(v.ended, function (e) { return isObj(e) && isNum(e.version) && runningOk(e.before) && noneOr(e.moves, function (ms) { return Array.isArray(ms) && ms.every(moveOk); }) &&
-                                                     noneOr(e.breaks, breaksOk) && noneOr(e.pausedAt, msOk) && noneOr(e.pausedI, isNum); });
+                                                     noneOr(e.breaks, breaksOk) && noneOr(e.pausedAt, msOk) && noneOr(e.pausedI, isNum) &&
+                                                     noneOr(e.xs, xsOk); });     // 041
   }
   if (k === 'draft') {
     return isObj(v) && scoresOk(v.scores, SCORE_ROWS) && fixedOk(v.fixed) && optStr(v.comments) && optStr(v.why) &&
@@ -1631,6 +1641,7 @@ function payloadFor(entry) {
                                           usuals: state.usualsFrom || 'not read', fields: entry.fields } };
   addMoves(pl, entry.moves);        // 028 (G028-8)
   if (Array.isArray(entry.leftOut) && entry.leftOut.length) pl.app.leftOut = entry.leftOut.slice(0, MOVES_MAX);     // 038
+  if (Array.isArray(entry.xrows) && entry.xrows.length) pl.app.exerciseRows = entry.xrows.map(function (x) { return x.rid; });     // 041
   if (Array.isArray(entry.breaks) && entry.breaks.length) {     // 033 (G033-6)
     pl.app.breaks = entry.breaks.map(breakData);
     if (JSON.stringify(pl.app).length > 40000) delete pl.app.breaks;
@@ -1664,15 +1675,14 @@ function save() {
   var dr = cur();
   var run = state.running;
   if (screen === 'Intraday' && dr.workout && !dr.workout.kind) {
-    showNote(routineChoices().length ? 'Pick a routine, Walk or Make it up as I go, or tap Workout again to take it off.'
-                                     : 'Pick Walk or Make it up as I go, or tap Workout again to take it off.');
+    showNote('Pick ' + pickNames() + ', or tap Workout again to take it off.');                    // 041 (D332); 041-3 (AR W4)
     return;
   }
   if (screen === 'Intraday' && !fixOn('Intraday') && dr.workout && dr.workout.rt) {                 // a routine (035)
     var pr = routineById(dr.workout.rt);
     if (!pr) {
-      showNote(state.rt && state.rt.ok ? 'That routine is not in My usual ones any more. Pick another, or tap Workout again to take it off.'
-                                       : 'Your routines could not be read on this phone just now, so a routine can’t be started. Pick Walk or Make it up as I go; if this stays, tell Claude.');
+      showNote(state.rt && state.rt.ok ? 'That routine is not in My usual ones any more. Pick ' + pickNames() + ', or tap Workout again to take it off.'
+                                       : 'Your routines could not be read on this phone just now, so a routine can’t be started. Pick ' + pickNames() + '; if this stays, tell Claude.');
       return;
     }
     dr.workout.kind = pr.name;                                                                    // its name now (G035-1)
@@ -1741,6 +1751,10 @@ function save() {
       return;
     }
   }
+  if (endHow && run && run.kind === MY_EX) {                                                         // 041
+    var xbad = xBad(wkOf(run));
+    if (xbad) { showError(xbad + ' Open the workout to change it, then save again.'); return; }
+  }
   lastSaveTap = Date.now();
   var now = new Date();
   var entry = null, out = null, fields = null, endV = null, endOut = null, newRunning = run;
@@ -1759,7 +1773,7 @@ function save() {
       if (npr) { newRunning.plan = npr.moves.map(function (m) { return { k: m.k, name: m.name }; }); newRunning.planName = npr.name; newRunning.rt = npr.id; }
     }
   }
-  var endMoves = null, endBreaks = null;              // the moves (028, G028-2) and breaks (033) saved with the end
+  var endMoves = null, endBreaks = null, xEnd = null;     // the moves (028, G028-2), breaks (033) and exercises (041) saved with the end
   if (endHow) {
     var ef = clone(run.fields);
     var wkn = wkOf(run);
@@ -1778,8 +1792,10 @@ function save() {
     if (endMoves) endV.moves = endMoves;
     if (endBreaks) endV.breaks = endBreaks;
     if (endOutN.length) endV.leftOut = endOutN;                                                         // 038
+    if (run.kind === MY_EX) { xEnd = xEndRows(run, wkn, now); if (xEnd.rows.length) endV.xrows = xEnd.rows; }     // 041 (G041-6)
     endOut = { key: endV.key, seq: endV.seq, status: 'waiting', payload: payloadFor(endV) };
     var rk = runName(run.kind), mv = (endMoves ? ', ' + movesCount(endMoves.length) : (planLeft(run, wkn).length ? ', no moves' : '')) + leftWords(planLeft(run, wkn).length, endOutN.length);     // 035, 035-2, 038
+    if (xEnd) mv = ', ' + xCount(xEnd.rows.length);                                                   // 041
     if (endHow.atTop) {
       bits.push(rk + ' ended (' + whenOf(run.startDate, run.startTime, dr.fixed.date) + ' to ' + ampm(topEnd) + ')' + mv);
     } else if (endHow.unknown) {
@@ -1799,6 +1815,7 @@ function save() {
   if (endHow && run.kind !== 'Walk' && wkn && msOk(wkn.pausedAt)) { bar.ended.pausedAt = wkn.pausedAt; bar.ended.pausedI = wkn.pausedI; }
   if (endHow && run.kind !== 'Walk' && wkn && Array.isArray(wkn.out) && wkn.out.length) bar.ended.out = clone(wkn.out);     // 038
   if (endHow && run.kind !== 'Walk' && wkCur(wkn)) bar.ended.cur = wkn.cur;                                                  // 038-2 (AO F1)
+  if (xEnd && xEnd.rows.length) bar.ended.xs = xEnd.xs;                                                                       // 041 (G041-7)
   if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
   var saved = dr, runBefore = run;
   // The moves go with the end (028): written out of storage in the same step, compared first.
@@ -1826,6 +1843,7 @@ function save() {
       var wrote = {};
       if (entry) { s.entries.put(entry); s.outbox.put(out); }
       if (endV) { s.entries.put(endV); s.outbox.put(endOut); }
+      if (endV && xEnd) xEnd.outs.forEach(function (o) { s.outbox.put(o); });     // 041: the exercises, in the same step
       if (endV && !state.unread[KEY_WK] && got[KEY_WK] !== undefined) { s.kv.delete(KEY_WK); wrote[KEY_WK] = undefined; }
       // Anything that could not be read at opening is left as it is (015).
       if (!state.unread.running) {
@@ -1928,7 +1946,7 @@ function undo() {
       f1['Saved at'] = stamp;
       puts.push({ key: bar.id + ':2', id: bar.id, version: 2, state: 'undone', test: v1.test, fields: f1, seq: nextSeq() });
     }
-    var restored = null, wkBack = null;
+    var restored = null, wkBack = null, xputs = [];
     if (bar.ended) {
       var b = bar.ended.before;
       var rf = clone(b.fields);
@@ -1951,6 +1969,12 @@ function undo() {
         delete wkBack.moves[bar.ended.cur].e;
         wkBack.cur = bar.ended.cur;
       }
+      if (Array.isArray(bar.ended.xs) && bar.ended.xs.length) {                                        // 041 (G041-7)
+        var xu = xUndoOuts(b, bar.ended.xs, stamp);
+        if (!wkBack) wkBack = { id: b.id, moves: [], edit: null };
+        wkBack.xs = xu.xs;
+        xputs = xu.outs;
+      }
     }
     // A workout started by this Save and undone: moves typed for it meanwhile go with it (028).
     var wkDrop = !!(bar.started && state.wkd && state.wkd.id === bar.id);
@@ -1971,6 +1995,7 @@ function undo() {
           s.entries.put(v);
           s.outbox.put({ key: v.key, seq: v.seq, status: 'waiting', payload: payloadFor(v) });
         });
+        xputs.forEach(function (o) { s.outbox.put(o); });                     // 041
         if (restored) { s.kv.put(restored, 'running'); wrote.running = restored; }
         else if (bar.started) { s.kv.delete('running'); wrote.running = undefined; }
         s.kv.put(newBar, 'lastSaved');
@@ -2399,6 +2424,15 @@ function saveFix() {
   state.fixConfirm = null;
   var run = state.running;
   var isRun = !!(run && run.id === fx.id);
+  if (isRun && run.kind === MY_EX && wkOf(run) && Array.isArray(wkOf(run).xs)) {                       // 041-3 (AR W3)
+    var xfirst = null;
+    wkOf(run).xs.forEach(function (e) { if (e.s && msOk(e.sa) && (xfirst === null || e.sa < xfirst.sa)) xfirst = e; });
+    if (xfirst && Math.floor(startAt / 60000) * 60000 > Math.floor(xfirst.sa / 60000) * 60000) {
+      showError('An exercise of this workout started at ' + ampm(xfirst.s) + ', so the workout can’t start after that. Change the time with Edit.');
+      specificShown = el('error').textContent;
+      return;
+    }
+  }
   var newRunning = run;
   if (isRun) {
     newRunning = clone(run);
@@ -2444,6 +2478,10 @@ function saveFix() {
       var wrote = {};
       // The moves recorded with this entry go with the new version, as its Moves column does (028, G028-7).
       if (Array.isArray(extra.base.moves) && extra.base.moves.length) { entry.moves = extra.base.moves; addMoves(out.payload, entry.moves); }
+      if (Array.isArray(extra.base.xrows) && extra.base.xrows.length) {                                   // 041
+        entry.xrows = extra.base.xrows;
+        out.payload.app.exerciseRows = entry.xrows.map(function (x) { return x.rid; });
+      }
       if (Array.isArray(extra.base.breaks) && extra.base.breaks.length) {     // 033 (G033-7)
         entry.breaks = extra.base.breaks;
         out.payload.app.breaks = entry.breaks.map(breakData);
@@ -2649,6 +2687,11 @@ function normWk(v) {
   var bs = Array.isArray(v.breaks) ? v.breaks.filter(breakOk).slice(0, BREAKS_MAX) : [];
   if (bs.length) o.breaks = bs.map(function (br) { return { i: Math.min(br.i, o.moves.length), a: br.a, b: br.b }; });
   if (msOk(v.pausedAt)) { o.pausedAt = v.pausedAt; o.pausedI = isNum(v.pausedI) && v.pausedI >= 0 ? Math.min(Math.floor(v.pausedI), o.moves.length) : o.moves.length; }
+  if (Array.isArray(v.xs)) {                                             // My Exercises (041): one per exercise, as it reads
+    var sx = {};
+    o.xs = v.xs.filter(function (e) { if (!isObj(e) || typeof e.x !== 'string' || !EXERCISE_ID.test(e.x) || sx[e.x]) return false; sx[e.x] = true; return true; })
+               .slice(0, EXERCISES_MAX).map(normX);
+  }
   return o;
 }
 // How long (032, G032-5): "1 min 30 sec", "45 sec", "2 min"; nothing typed, nothing; both 0, "0 sec".
@@ -2796,6 +2839,7 @@ function openWorkout() {
   window.scrollTo(0, 0);
   shieldTaps(TAP_SHIELD_MS);
   wkLoadNames();
+  if (r.kind === MY_EX) loadExercises().then(function () { if (state.wk) wkRedraw(state.wk.note, state.wk.bad); });     // 041
 }
 function closeWorkout() {
   state.wk = null;
@@ -2824,9 +2868,15 @@ function wkLoadNames() {
       .sort(function (a, b) { var ka = whenKey(a), kb = whenKey(b); return ka < kb ? 1 : (ka > kb ? -1 : (b.seq || 0) - (a.seq || 0)); })
       .forEach(function (v) { v.moves.slice().reverse().forEach(function (m) { if (moveOk(m)) lastMoves.push(normMove(m)); }); });
     state.wk.lastMoves = lastMoves;
+    var lastX = {};                                                      // 041: each exercise's numbers the last time it was done
+    Object.keys(newest).map(function (id) { return newest[id]; })
+      .filter(function (v) { return v && v.state !== 'undone' && !!v.test === !!state.test && Array.isArray(v.xrows); })
+      .sort(function (a, b) { var ka = whenKey(a), kb = whenKey(b); return ka < kb ? 1 : (ka > kb ? -1 : (b.seq || 0) - (a.seq || 0)); })
+      .forEach(function (v) { v.xrows.forEach(function (x) { if (isObj(x) && typeof x.x === 'string' && !lastX[x.x]) lastX[x.x] = x; }); });
+    state.wk.lastX = lastX;
     state.wk.names = seen;
     wkRedraw(state.wk.note, state.wk.bad);
-  }, function () { if (state.wk) { state.wk.names = []; state.wk.namesFailed = true; wkRedraw(state.wk.note, state.wk.bad); } });     // 035
+  }, function () { if (state.wk) { state.wk.names = []; state.wk.namesFailed = true; state.wk.lastX = {}; state.wk.lastXFailed = true; wkRedraw(state.wk.note, state.wk.bad); } });     // 035, 041
 }
 // Since 032 (D257, G032-1, G032-2): every name used before, of every kind, newest first (this workout's own moves first),
 // the same name in other capitals once, as last typed; each with its last move, to fill in when tapped.
@@ -2872,6 +2922,7 @@ function renderWorkout() {
     parent.appendChild(e);
     return e;
   };
+  if (state.running && state.running.kind === MY_EX) { renderMyEx(sc, add); return; }     // 041
   var r = state.running, w = wkOf(r), moves = w ? w.moves : [], ed = w ? w.edit : null;
   var plan = runPlan(r);                                                 // a routine (035)
   var bar = add(sc, 'div', 'mubar');
@@ -3190,6 +3241,7 @@ function wireWorkout() {
     if (t.id === 'wkendbtn') { endWorkout(); return; }
     if (!wkCanEdit()) { wkRedraw(state.unread[KEY_WK] ? WK_UNREAD : '', true); return; }
     var w = wkEnsure();
+    if (state.running.kind === MY_EX) { xClick(t, w); return; }                                             // 041
     if (t.id === 'wkpausebtn') { wkPause(w); return; }                                                     // 033
     if (t.id === 'wkresumebtn') {
       var rr = wkResume(w, new Date());
@@ -3318,6 +3370,7 @@ function wireWorkout() {
     var t = e.target;
     if (!t || !state.wk || !wkCanEdit()) return;
     if (t.id === 'wkrtname') { if (state.wk.rts) state.wk.rts.name = t.value.slice(0, USUAL_NAME_TYPED_MAX); return; }     // 037
+    if (state.running.kind === MY_EX) { xInput(t); return; }                                                // 041
     var w = wkOf(state.running);
     if (!w || !w.edit) return;
     if (t.id === 'wkname') w.edit.name = t.value.slice(0, MOVE_NAME_MAX);                                   // cut to the box's length (028-3)
@@ -3327,6 +3380,385 @@ function wireWorkout() {
     wkTouch();
     storeDraft(false);
   });
+}
+// ------------------------------------------------------------------ My Exercises (041; R142, R143; D314, D315, D331 to D334)
+//
+// The workout screen for his exercise list (sketch 3 of 2026-11-29). Every exercise in use shows as a row, in the list's
+// order and groups, with only its own boxes, filled from the last time it was done, else with the numbers it started with
+// (G040-7, G041-3). Start stamps the start and Done the end, to the second; several can run at once; Take back takes a start
+// or an end back (G041-5). What is typed or started is kept in "draft-workout" as xs, one per exercise touched:
+// { x, rid, v, s, sa, e, ea, sets, reps, mm, ss, lb, lvl, bike, nm, bx }: x its ID; rid its row's ID in the Workouts tab and v
+// the last version sent; s and e its start and end (HH:MM), sa and ea the same to the millisecond; the numbers as typed (mm
+// and ss the minutes and seconds of Minutes); bike the "on the bike" tick; nm and bx its name and boxes when started, so a
+// row can still be sent if it leaves the list meanwhile (bx: 1 Sets and Reps, 2 Minutes, 4 Lbs, 8 Level, 16 each side, 32
+// on the bike, as in the picture). At the end each exercise started goes to the Workouts tab (G041-6).
+var XS_FIELDS = ['sets', 'reps', 'mm', 'ss', 'lb', 'lvl'];
+var XF_LABEL = { sets: 'sets', reps: 'reps', mm: 'minutes', ss: 'seconds', lb: 'pounds', lvl: 'level' };
+var XROW_ID = /^wrow-[a-z0-9]{12}$/;
+var XS_VALUE = /^[0-9]{0,4}(\.[0-9]{0,2})?$/;
+function xsOk(xs) { return Array.isArray(xs) && xs.length <= EXERCISES_MAX && xs.every(function (e) { return isObj(e) && typeof e.x === 'string'; }); }
+function normX(e) {
+  var o = { x: e.x };
+  if (typeof e.rid === 'string' && XROW_ID.test(e.rid)) o.rid = e.rid;
+  if (isNum(e.v) && e.v >= 1 && e.v <= USUAL_VERSION_MAX && Math.floor(e.v) === e.v) o.v = e.v;
+  if (hmOk(e.s) && msOk(e.sa)) {
+    o.s = e.s; o.sa = e.sa;
+    if (hmOk(e.e) && msOk(e.ea) && e.ea >= e.sa) { o.e = e.e; o.ea = e.ea; }
+  }
+  XS_FIELDS.forEach(function (f) { if (typeof e[f] === 'string' && XS_VALUE.test(e[f])) o[f] = e[f]; });
+  if (typeof e.bike === 'boolean') o.bike = e.bike;
+  if (typeof e.nm === 'string' && e.nm.length >= 1 && e.nm.length <= USUAL_NAME_TYPED_MAX + 20) o.nm = e.nm;
+  if (isNum(e.bx) && e.bx >= 1 && e.bx <= 63 && Math.floor(e.bx) === e.bx) o.bx = e.bx;
+  return o;
+}
+function exChoiceOk() { return !(state.ex && state.ex.ok && state.ex.value && !state.ex.value.list.length); }
+function pickNames() { return exChoiceOk() ? 'Walk or My Exercises' : 'Walk'; }                              // 041-3 (AR W4)
+function xList() { return state.ex && state.ex.ok && state.ex.value ? state.ex.value.list : null; }
+function xById(id) { var l = xList(); return l ? l.filter(function (x) { return x.id === id; })[0] || null : null; }
+function xRemovedById(id) {
+  if (!state.ex || !state.ex.ok || !state.ex.value) return null;
+  return (state.ex.value.removed || []).filter(function (x) { return x.id === id; }).pop() || null;
+}
+function xBits(x) { return (x.sr ? 1 : 0) + (x.min ? 2 : 0) + (x.lb ? 4 : 0) + (x.lvl ? 8 : 0) + (x.each ? 16 : 0) + (x.bike ? 32 : 0); }
+function xFromSnap(e) {
+  var b = isNum(e.bx) ? e.bx : 0;
+  return { id: e.x, name: typeof e.nm === 'string' && e.nm ? e.nm : 'An exercise', sr: !!(b & 1), min: !!(b & 2), lb: !!(b & 4), lvl: !!(b & 8),
+           each: !!(b & 16), bike: !!(b & 32) };
+}
+function xOf(e) { return xById(e.x) || xRemovedById(e.x) || xFromSnap(e); }
+function xEntry(w, id) { return w && Array.isArray(w.xs) ? w.xs.filter(function (e) { return e.x === id; })[0] || null : null; }
+function xCount(n) { return n === 0 ? 'no exercises' : n + (n === 1 ? ' exercise' : ' exercises'); }
+function xStarted(w) { return w && Array.isArray(w.xs) ? w.xs.filter(function (e) { return !!e.s; }).length : 0; }
+function xRid(w) {
+  var used = {};
+  (w && Array.isArray(w.xs) ? w.xs : []).forEach(function (e) { if (e.rid) used[e.rid] = true; });
+  var id;
+  do {
+    var s = '';
+    for (var i = 0; i < 12; i++) s += 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random() * 36));
+    id = 'wrow-' + s;
+  } while (used[id]);
+  return id;
+}
+// Lbs as the sheet gets it (041-2; Agent AR, F3): a point alone is nothing, "5." is 5 and ".5" is 0.5.
+function xLb(t) {
+  var s = typeof t === 'string' ? t : '';
+  if (s === '.' || s === '') return '';
+  if (s.charAt(s.length - 1) === '.') s = s.slice(0, -1);
+  if (s.charAt(0) === '.') s = '0' + s;
+  return s.replace(/^0+(?=[0-9])/, '');                                  // "00.50" as 0.50 (041-3; AR N2)
+}
+// "3:00" as minutes and seconds; a plain number is minutes.
+function splitMin(t) {
+  if (typeof t !== 'string' || !t) return ['', ''];
+  var p = t.split(':');
+  return [p[0] || '', p.length > 1 ? (p[1] || '') : ''];
+}
+// The numbers a row starts with (G041-3): the last time it was done, else the ones it started with (G040-7).
+function xStart(x) {
+  var last = state.wk && state.wk.lastX ? state.wk.lastX[x.id] : null;
+  var o = { sets: '', reps: '', mm: '', ss: '', lb: '', lvl: '', bike: false };
+  if (last) {
+    XS_FIELDS.forEach(function (f) { if (typeof last[f] === 'string' && XS_VALUE.test(last[f])) o[f] = last[f]; });
+    o.bike = last.bike === true;
+  } else {
+    var mn = splitMin(x.n.min);
+    o.sets = x.n.sets; o.reps = x.n.reps; o.mm = mn[0]; o.ss = mn[1]; o.lb = x.n.lb; o.lvl = x.n.lvl;
+  }
+  if (!x.sr) { o.sets = ''; o.reps = ''; }
+  if (!x.min) { o.mm = ''; o.ss = ''; }
+  if (!x.lb) o.lb = '';
+  if (!x.lvl) o.lvl = '';
+  if (!x.bike) o.bike = false;
+  XS_FIELDS.forEach(function (f) { if (!XS_VALUE.test(o[f])) o[f] = ''; });
+  return o;
+}
+function xVals(w, x) {
+  var e = xEntry(w, x.id), st = xStart(x), o = {};
+  XS_FIELDS.forEach(function (f) { o[f] = e && typeof e[f] === 'string' ? e[f] : st[f]; });
+  o.bike = e && typeof e.bike === 'boolean' ? e.bike : st.bike;
+  return o;
+}
+function xNew(w, x) {
+  if (!Array.isArray(w.xs)) w.xs = [];
+  if (w.xs.length >= EXERCISES_MAX) return null;
+  var v = xVals(w, x), e = { x: x.id };
+  XS_FIELDS.forEach(function (f) { e[f] = v[f]; });
+  e.bike = v.bike;
+  w.xs.push(e);
+  return e;
+}
+function xMinText(v) {
+  if (!v.mm && !v.ss) return '';
+  var ss = v.ss ? String(Number(v.ss)) : '0';
+  return (v.mm ? String(Number(v.mm)) : '0') + ':' + (ss.length < 2 ? '0' + ss : ss);
+}
+// "3 × 20", "3:00 min", "5 lb", "level 4", "each side", "on the bike": a row's numbers as they read.
+function xParts(x, v) {
+  var p = [];
+  if (x.sr && (v.sets || v.reps)) p.push((v.sets || '–') + ' × ' + (v.reps || '–'));
+  if (x.min && xMinText(v)) p.push(xMinText(v) + ' min');
+  if (x.lb && xLb(v.lb)) p.push(xLb(v.lb) + ' lb');
+  if (x.lvl && v.lvl) p.push('level ' + v.lvl);
+  if (x.each) p.push('each side');
+  if (x.bike && v.bike) p.push('on the bike');
+  return p;
+}
+// A box the sheet could not take as it is (only seconds over 59 can be typed): said before anything is saved.
+function xBad(w) {
+  var bad = null;
+  (w && Array.isArray(w.xs) ? w.xs : []).forEach(function (e) {
+    if (!bad && e.s && typeof e.ss === 'string' && e.ss !== '' && Number(e.ss) > 59) bad = xOf(e).name;
+  });
+  return bad === null ? '' : 'Seconds go up to 59. Change the Minutes of ' + bad + ' first.';
+}
+// One exercise's row as kept with the end and sent (G041-6): only the boxes it has, its times, its name.
+function xRowOf(run, x, e) {
+  var r = { rid: e.rid, v: e.v, x: e.x, nm: x.name, bx: xBits(x), s: e.s, sa: e.sa };
+  if (e.e) { r.e = e.e; r.ea = e.ea; }
+  var v = { sets: e.sets || '', reps: e.reps || '', mm: e.mm || '', ss: e.ss || '', lb: e.lb || '', lvl: e.lvl || '' };
+  var tidy = function (t) { return /^[0-9]+$/.test(t) ? String(Number(t)) : t; };     // "07" as 7 (041-3; AR N2)
+  if (x.sr) { r.sets = tidy(v.sets); r.reps = tidy(v.reps); }
+  if (x.min) {                                                           // "3" and "5" as 3:05, so last time reads 3 : 05 (041-2; AR N1)
+    r.mm = v.mm ? String(Number(v.mm)) : ''; r.ss = v.ss ? String(Number(v.ss)) : '';
+    if (r.ss.length === 1) r.ss = '0' + r.ss;
+    if (r.ss && !r.mm) r.mm = '0';
+    if (r.mm && !r.ss) r.ss = '00';
+  }
+  if (x.lb) r.lb = xLb(v.lb);
+  if (x.lvl) r.lvl = tidy(v.lvl);
+  if (x.each) r.each = true;
+  if (x.bike) r.bike = e.bike === true;
+  return r;
+}
+function xFields(run, r, stamp) {
+  var f = { 'Log day': run.fields['Log day'], 'Time': r.s, 'Workout': run.kind, 'Exercise': r.nm };
+  if (r.e) f['Ended'] = r.e;
+  if (r.sets) f['Sets'] = r.sets;
+  if (r.reps) f['Reps'] = r.reps;
+  var mt = xMinText(r);
+  if (mt) f['Minutes'] = mt;
+  if (r.each) f['Each side'] = 'Yes';
+  if (r.lb) f['Lbs'] = r.lb;
+  if (r.bike) f['Bike'] = 'Yes';
+  if (r.lvl) f['Level'] = r.lvl;
+  var sd = new Date(r.sa);
+  f['Calendar date'] = dateStr(sd);
+  f['UTC offset'] = offsetStr(sd);
+  f['Started at'] = stampOf(sd);
+  if (r.e) f['Ended at'] = stampOf(new Date(r.ea));
+  f['Saved at'] = stamp;
+  f['Workout entry ID'] = run.id;
+  return f;
+}
+function xOut(run, r, st, stamp) {
+  return { key: r.rid + ':' + r.v, seq: nextSeq(), status: 'waiting',
+           payload: { kind: 'workout', test: !!run.test, id: r.rid, version: r.v, state: st, fields: xFields(run, r, stamp),
+                      app: { page: PAGE_VERSION, exercise: r.x, workout: run.id } } };
+}
+// At the end (G041-6): each exercise started, in the order started, as the next version of its row. The draft comes back
+// with each one's version, its name and its boxes as sent, for the Undo (G041-7).
+function xEndRows(run, w, now) {
+  var stamp = stampOf(now), xs = w && Array.isArray(w.xs) ? clone(w.xs) : [], rows = [], outs = [];
+  xs.filter(function (e) { return e.s && msOk(e.sa); }).sort(function (a, b) { return a.sa - b.sa; }).forEach(function (e) {
+    var x = xOf(e);
+    if (!e.rid) e.rid = xRid({ xs: xs });
+    e.v = (isNum(e.v) ? e.v : 0) + 1;
+    e.nm = x.name; e.bx = xBits(x);
+    var r = xRowOf(run, x, e);
+    rows.push(r);
+    outs.push(xOut(run, r, 'current', stamp));
+  });
+  return { rows: rows, outs: outs, xs: xs };
+}
+// The Undo of an end (G041-7): each row sent at the end goes again as its next version, marked undone, with the same
+// content; the workout runs again with its exercises as they were.
+function xUndoOuts(run, xs, stamp) {
+  var back = clone(xs), outs = [];
+  back.forEach(function (e) {
+    if (!e.s || !msOk(e.sa) || !isNum(e.v) || e.v < 1 || typeof e.rid !== 'string') return;
+    e.v = e.v + 1;
+    outs.push(xOut(run, xRowOf(run, xFromSnap(e), e), 'undone', stamp));
+  });
+  return { xs: back, outs: outs };
+}
+// Today's list (G041-8): "1:54 PM Bike, level 4, to 2:06 PM".
+function xLine(r) {
+  var x = xFromSnap({ x: r.x, nm: r.nm, bx: r.bx });
+  var v = { sets: r.sets || '', reps: r.reps || '', mm: r.mm || '', ss: r.ss || '', lb: r.lb || '', lvl: r.lvl || '', bike: r.bike === true };
+  var p = xParts(x, v);
+  return ampm(r.s) + ' ' + r.nm + (p.length ? ', ' + p.join(', ') : '') + (hmOk(r.e) ? ', to ' + ampm(r.e) : '');
+}
+function fixHasXs() {
+  var fx = state.fix, r = state.running;
+  return !!(fx && r && r.id === fx.id && wkOf(r) && Array.isArray(wkOf(r).xs) && wkOf(r).xs.some(function (e) { return !!e.s; }));
+}
+function renderMyEx(sc, add) {
+  var r = state.running, w = wkOf(r), list = xList();
+  var xs = w && Array.isArray(w.xs) ? w.xs : [];
+  var bar = add(sc, 'div', 'mubar');
+  var back = add(bar, 'button', 'muback', '‹ Intraday');
+  back.type = 'button'; back.id = 'wkback';
+  add(bar, 'span', 'muttl', 'Workout · ' + r.kind).id = 'wkttl';
+  var nDone = xs.filter(function (e) { return e.s && e.e; }).length;
+  var inList = {};
+  (list || []).forEach(function (x) { inList[x.id] = true; });
+  var gone = list ? xs.filter(function (e) { return e.s && !inList[e.x]; }) : [];          // started, no longer in the list (041-3; AR N1)
+  var run = add(sc, 'div', 'wkrun');
+  var rtx = add(run, 'div', 'tx');
+  add(rtx, 'b', '', 'Started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + (list ? ' · ' + nDone + ' of ' + (list.length + gone.length) + ' done' : ''));
+  add(rtx, 'span', '', 'Tap Start when you begin one, and Done when you finish it. Change a number only if today is different.');
+  if (state.wk.note) { var n = add(sc, 'div', 'munote' + (state.wk.bad ? ' bad' : ''), state.wk.note); n.id = 'wknote'; }
+  if (!list) {
+    add(sc, 'div', 'munote bad', !state.ex ? 'One moment: your exercises are being read.' : (exercisesLocked() || EXERCISES_UNREAD)).id = 'xwnone';
+  } else if (state.wk.lastX === undefined) {
+    add(sc, 'div', 'wknone', 'One moment: your numbers from last time are being read.').id = 'xwwait';
+  } else {
+    if (state.wk.lastXFailed) add(sc, 'div', 'munote', 'Your numbers from last time could not be read on this phone just now, so the rows show your starting numbers.').id = 'xwlastbad';
+    if (!list.length) add(sc, 'div', 'wknone', 'Your exercise list is empty. Add exercises in My usual ones, under Exercises.').id = 'xwempty';
+    var grp = null, glast = null;
+    list.forEach(function (x) {
+      if (grp === null || x.g !== glast) { grp = add(sc, 'div', 'xwgrp'); glast = x.g; }
+      xRowDraw(grp, add, w, x);
+    });
+  }
+  // Started, but no longer in the list (stopped using, or changed in another copy meanwhile): still shown and still sent.
+  if (gone.length) {
+    add(sc, 'div', 'xwgone', 'Started in this workout and no longer in your list:');
+    var gg = add(sc, 'div', 'xwgrp');
+    gone.forEach(function (e) { xRowDraw(gg, add, w, xOf(e)); });
+  }
+  var eb = add(sc, 'button', 'wkend', 'End workout');
+  eb.type = 'button'; eb.id = 'wkendbtn';
+}
+function xRowDraw(parent, add, w, x) {
+  var e = xEntry(w, x.id), v = xVals(w, x);
+  var st = e && e.s ? (e.e ? 'done' : 'run') : 'new';
+  var open = st === 'done' && state.wk.xopen === x.id;
+  var row = add(parent, 'div', 'xw ' + st + (open ? ' open' : ''));
+  row.setAttribute('data-x', x.id);
+  var hd = add(row, 'div', 'xwh');
+  if (st === 'done') {
+    var nb = add(hd, 'button', 'xwn xwopen', x.name);
+    nb.type = 'button'; nb.setAttribute('data-x', x.id); nb.setAttribute('aria-expanded', open ? 'true' : 'false');
+    add(hd, 'span', 'xwok', '✓ Done');
+  } else {
+    add(hd, 'span', 'xwn', x.name);
+    var b = add(hd, 'button', st === 'run' ? 'btn xwdone' : 'btn xwstart', st === 'run' ? 'Done' : 'Start');
+    b.type = 'button'; b.setAttribute('data-x', x.id);
+  }
+  if (st === 'run') {
+    var sl = add(row, 'div', 'xws');
+    add(sl, 'span', '', 'Started ' + ampm(e.s) + ' ·');
+    var tb = add(sl, 'button', 'xwlink xwback', 'Take back');
+    tb.type = 'button'; tb.setAttribute('data-x', x.id);
+  } else if (st === 'done') {
+    var dl = add(row, 'div', 'xws');
+    add(dl, 'span', '', [ampm(e.s) + ' to ' + ampm(e.e)].concat(xParts(x, v)).join(' · ') + (open ? ' ·' : ''));
+    if (open) { var ub = add(dl, 'button', 'xwlink xwundone', 'Take back'); ub.type = 'button'; ub.setAttribute('data-x', x.id); }
+  }
+  if (st === 'done' && !open) return;
+  var bx = add(row, 'div', 'xwb');
+  var inp = function (f, mode) {
+    var i = add(bx, 'input', 'xwi xwi-' + f);
+    i.type = 'text'; i.setAttribute('inputmode', mode); i.setAttribute('autocomplete', 'off');
+    i.setAttribute('data-x', x.id); i.setAttribute('data-f', f);
+    i.setAttribute('aria-label', x.name + ', ' + XF_LABEL[f]);
+    i.maxLength = f === 'ss' ? 2 : (f === 'lb' ? 7 : 4);
+    i.value = v[f] || '';
+  };
+  if (x.sr) { inp('sets', 'numeric'); add(bx, 'span', 'xwx', '×'); inp('reps', 'numeric'); }
+  if (x.min) { inp('mm', 'numeric'); add(bx, 'span', 'xwx', ':'); inp('ss', 'numeric'); add(bx, 'span', 'xwu', 'min'); }
+  if (x.lb) { inp('lb', 'decimal'); add(bx, 'span', 'xwu', 'lb'); }
+  if (x.lvl) { add(bx, 'span', 'xwu', 'level'); inp('lvl', 'numeric'); }
+  if (x.each) add(bx, 'span', 'xwu', 'each side');
+  if (x.bike) {
+    var bk = add(bx, 'button', 'xwbike' + (v.bike ? ' on' : ''), (v.bike ? '☑' : '☐') + ' on the bike');
+    bk.type = 'button'; bk.setAttribute('data-x', x.id); bk.setAttribute('aria-pressed', v.bike ? 'true' : 'false');
+  }
+}
+// Typing in a box: kept as typed (digits only; Lbs may have a point), never drawn again, so typing goes on.
+function xClean(f, t) {
+  var s = String(t || '');
+  if (f === 'lb') {
+    s = s.replace(/[^0-9.]/g, '');
+    var i = s.indexOf('.');
+    if (i >= 0) s = s.slice(0, i).slice(0, 4) + '.' + s.slice(i + 1).replace(/\./g, '').slice(0, 2);
+    else s = s.slice(0, 4);
+    return s;
+  }
+  return s.replace(/[^0-9]/g, '').slice(0, f === 'ss' ? 2 : 4);
+}
+function xInput(t) {
+  var id = t.getAttribute('data-x'), f = t.getAttribute('data-f');
+  if (!id || XS_FIELDS.indexOf(f) < 0) return;
+  var w = wkEnsure();
+  var x = xById(id) || (xEntry(w, id) ? xOf(xEntry(w, id)) : null);
+  if (!x) return;
+  var e = xEntry(w, id) || xNew(w, x);
+  if (!e) return;
+  var val = xClean(f, t.value);
+  if (val !== t.value) t.value = val;
+  e[f] = val;
+  if (f === 'ss' && val !== '' && Number(val) > 59) wkNoteQuiet('Seconds go up to 59.');
+  wkTouch();
+  storeDraft(false);
+}
+function xClick(t, w) {
+  var id = t.getAttribute('data-x');
+  if (!id) return;
+  var e = xEntry(w, id);
+  var x = xById(id) || (e ? xOf(e) : null);
+  if (!x) { wkRedraw('', false); return; }
+  var now = new Date();
+  if (t.classList.contains('xwstart')) {
+    if (e && e.s) { wkRedraw('', false); return; }                       // a second tap
+    if (state.wk.lastX === undefined) { wkRedraw('One moment: your numbers from last time are still being read. Tap again.', true); return; }
+    if (Math.floor(now.getTime() / 60000) * 60000 < Math.floor(state.running.startAt / 60000) * 60000) {     // 041-2 (Agent AR, W3)
+      wkRedraw('The phone’s clock now reads earlier than the start of this workout (' + ampm(state.running.startTime) + '), so an exercise can’t be started. Check the phone’s clock.', true);
+      return;
+    }
+    if (!e) e = xNew(w, x);
+    if (!e) { wkRedraw('A workout can hold up to ' + EXERCISES_MAX + ' exercises.', true); return; }
+    e.s = timeStr(now); e.sa = now.getTime();
+    delete e.e; delete e.ea;
+    if (!e.rid) e.rid = xRid(w);
+    e.nm = x.name; e.bx = xBits(x);
+    state.wk.xopen = null;
+    wkTouch(); storeDraft(true); wkRedraw('', false); shieldTaps(TAP_SHIELD_MS);
+    return;
+  }
+  if (t.classList.contains('xwdone')) {
+    if (!e || !e.s || e.e) { wkRedraw('', false); return; }
+    var dt = now.getTime() - e.sa;
+    if (dt >= 0 && dt < 1000) { wkRedraw('', false); return; }           // a second tap on Start, not a Done (041-2; AR W2); clock set back: held at its start (041-3; AR W1)
+    var at = Math.max(now.getTime(), e.sa);
+    e.ea = at; e.e = timeStr(new Date(at));
+    if (e.e < e.s && dateStr(new Date(at)) === dateStr(new Date(e.sa))) e.e = e.s;     // never before its start
+    wkTouch(); storeDraft(true); wkRedraw('', false); shieldTaps(TAP_SHIELD_MS);
+    return;
+  }
+  if (t.classList.contains('xwback')) {                                  // a start taken back (G041-5)
+    if (!e || !e.s || e.e) { wkRedraw('', false); return; }
+    delete e.s; delete e.sa;
+    wkTouch(); storeDraft(true); wkRedraw('', false); shieldTaps(TAP_SHIELD_MS);
+    return;
+  }
+  if (t.classList.contains('xwundone')) {                                // an end taken back: it runs again (G041-5)
+    if (!e || !e.e) { wkRedraw('', false); return; }
+    delete e.e; delete e.ea;
+    state.wk.xopen = null;
+    wkTouch(); storeDraft(true); wkRedraw('', false); shieldTaps(TAP_SHIELD_MS);
+    return;
+  }
+  if (t.classList.contains('xwopen')) { state.wk.xopen = state.wk.xopen === id ? null : id; wkRedraw('', false); return; }
+  if (t.classList.contains('xwbike')) {
+    if (!e) e = xNew(w, x);
+    if (!e) return;
+    e.bike = !xVals(w, x).bike;
+    wkTouch(); storeDraft(true); wkRedraw('', false);
+    return;
+  }
 }
 // A made-up workout's moves saved as a new routine (037, R135): the names and kinds in the order done, the same rules as
 // My usual ones' Save routine (034); the numbers are not kept (D276).
@@ -3372,6 +3804,7 @@ function endWorkout() {
                            : 'The move you are on is not in the list yet: tap ' + okWord(w.edit) + ', or Cancel, then End workout.', true);
     return;
   }
+  if (run.kind === MY_EX) { var xbad = xBad(w); if (xbad) { wkRedraw(xbad, true); return; } }          // 041
   var now = new Date();
   // Begun on a day that is now over: asked once more, since its end is the moment of the tap (028-3; Agent AE, N6).
   var pzE = pauseEnd(run, w);
@@ -3399,10 +3832,12 @@ function endWorkout() {
   if (moves.length) endV.moves = moves;
   if (breaks.length) endV.breaks = breaks;
   if (outN.length) endV.leftOut = outN;                                                 // 038
+  var xe = run.kind === MY_EX ? xEndRows(run, w, now) : null;                           // 041 (G041-6)
+  if (xe && xe.rows.length) endV.xrows = xe.rows;
   var endOut = { key: endV.key, seq: endV.seq, status: 'waiting', payload: payloadFor(endV) };
   var bar = { id: null, date: dateStr(now), time: timeStr(now), undone: false, test: run.test, screen: 'Intraday',
               summary: runName(run.kind) + ' ended (' + whenOf(run.startDate, run.startTime, dateStr(now)) + ' to ' + ampm(timeStr(endD)) + ')' +
-                       (moves.length ? ', ' + movesCount(moves.length) : ', no moves') + leftWords(planLeft(run, w).length, outN.length),     // 035, 038
+                       (xe ? ', ' + xCount(xe.rows.length) : moves.length ? ', ' + movesCount(moves.length) : ', no moves') + leftWords(planLeft(run, w).length, outN.length),     // 035, 038, 041
               savedDate: dateStr(now), savedTime: timeStr(now), until: nextDayStart(now).getTime(), started: false,
               ended: { id: run.id, version: endV.version, before: run } };
   if (moves.length) bar.ended.moves = moves;
@@ -3410,6 +3845,7 @@ function endWorkout() {
   if (w && msOk(w.pausedAt)) { bar.ended.pausedAt = w.pausedAt; bar.ended.pausedI = w.pausedI; }
   if (w && Array.isArray(w.out) && w.out.length) bar.ended.out = clone(w.out);           // 038
   if (wkCur(w)) bar.ended.cur = w.cur;                                                   // 038-2 (AO F1)
+  if (xe && xe.rows.length) bar.ended.xs = xe.xs;                                        // 041 (G041-7)
   if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
   var gen0 = { running: state.gen.running, wk: state.gen[KEY_WK] };
   var ed0 = state.edits[KEY_WK] || 0;
@@ -3429,6 +3865,7 @@ function endWorkout() {
       var wrote = {};
       s.entries.put(endV);
       s.outbox.put(endOut);
+      if (xe) xe.outs.forEach(function (o) { s.outbox.put(o); });                          // 041: the exercises, in the same step
       s.kv.delete('running');
       wrote.running = undefined;
       if (got[KEY_WK] !== undefined) { s.kv.delete(KEY_WK); wrote[KEY_WK] = undefined; }
@@ -4214,24 +4651,7 @@ function renderUsuals() {
         a.type = 'button'; a.setAttribute('data-kind', kind); a.id = 'muadd-' + kind;
       }
     });
-    // Workout routines (034, G39, D279)
-    add(sc, 'h3', '', 'Workout routines');
-    var rl = routinesLocked();
-    if (rl) { var rlx = add(sc, 'div', state.rt ? 'munote bad' : 'ucard none', rl); rlx.id = 'murtlocked'; }
-    else {
-      if (!state.rt.value.list.length) add(sc, 'div', 'ucard none', 'No routines yet.');
-      state.rt.value.list.forEach(function (r) {
-        var card = add(sc, 'div', 'ucard');
-        card.setAttribute('data-id', r.id);
-        var t = add(card, 'div', '');
-        add(t, 'div', 'un', r.name);
-        add(t, 'div', 'uc', movesCount(r.moves.length) + ': ' + r.moves.map(function (x) { return x.name; }).join(', '));
-        var c = add(card, 'button', 'btn murchg', 'Change');
-        c.type = 'button'; c.setAttribute('data-id', r.id);
-      });
-      var ar0 = add(sc, 'button', 'muadd', '+ Add a routine');
-      ar0.type = 'button'; ar0.id = 'muadd-Routine';
-    }
+    // Workout routines (034) are no longer shown here (041, D334): kept on the phone and in the sheet, not deleted.
     // Exercises (040, sketch 1): his own list, in the groups it arrived in; one added on the phone comes last
     add(sc, 'h3', '', 'Exercises');
     var xl = exercisesLocked();
@@ -5067,6 +5487,7 @@ function catchUpExercises() {
     if (state.mu && state.mu.view === 'xedit') { muList(OTHER_COPY_EXERCISES, true); render(); window.scrollTo(0, 0); }
     else if (state.mu && state.mu.view === 'list') muRedraw(null);
     drawListAsk();
+    if (state.wk && state.running && state.running.kind === MY_EX) wkRedraw(state.wk.note, state.wk.bad);     // 041
   }, function () { /* read again next time */ });
 }
 function exercisesLocked() {
@@ -5244,7 +5665,7 @@ function writeExercises(make, done, fail) {
     });
   }).then(function () {
     muBusy = false;
-    if (refused) { state.ex = exRead(got); done(null); return; }
+    if (refused) { state.ex = exRead(got); drawListAsk(); done(null); return; }     // the box that asks follows the list (041, Q64 6)
     if (wrote) { state.ex = { read: true, ok: true, value: clone(wrote), known: stable(wrote) }; tellKept(); kick(); drawListAsk(); }     // an open ask box follows the list
     done(wrote);
   }, function () {
@@ -5416,7 +5837,7 @@ function listAdd() {
     return added ? v : null;
   }, function (wrote) {
     if (!wrote && full) { state.listAsk = null; drawListAsk(); showError(full); return; }
-    if (!wrote) { drawListAsk(); if (state.listAsk) return; }     // another copy changed the list first: asked again with what is still new
+    if (!wrote) { var nf = listNew(a.items); if (nf === null || nf.length) { drawListAsk(); return; } }     // another copy changed the list first: asked again with what is still new, or told it is full (041, Q64 6)
     state.listAsk = null;
     drawListAsk();
     state.linkNote = wrote ? (added === 1 ? '1 exercise added. It is' : added + ' exercises added. They are') + ' in My usual ones, under Exercises.'
@@ -5662,7 +6083,7 @@ function listScores(f, rows, out) {
 }
 function listTime(t) { return typeof t === 'string' && /^\d\d:\d\d$/.test(t) ? ampm(t) : '—'; }
 // What one entry shows: a title, detail lines, its words and small marks (G11, G018-4).
-function listParts(f) {
+function listParts(f, xr) {
   var title = [], details = [], words = [], marks = [];
   var screen = f['Screen'] || 'Intraday';
   if (screen === 'Morning') {
@@ -5704,6 +6125,7 @@ function listParts(f) {
                    : end === END_NOT_KNOWN ? listTime(f['Time']) + ' to an end time not known'
                    : listTime(f['Time']) + ' to ' + listTime(end));
       if (typeof f['Moves'] === 'string') f['Moves'].split('\n').forEach(function (m) { if (/\S/.test(m)) details.push(m); });     // 028
+      if (Array.isArray(xr)) xr.forEach(function (x) { if (isObj(x) && typeof x.nm === 'string' && hmOk(x.s)) details.push(xLine(x)); });     // 041 (G041-8)
     }
     var liq = LIQUIDS.filter(function (l) { return f[l.column] === 'Yes'; }).map(function (l) { return l.name; });
     if (liq.length) title.push('Liquids · ' + (liq.length === 1 ? liq[0] : liq.slice(0, -1).join(', ') + ' and ' + liq[liq.length - 1]));
@@ -5750,7 +6172,7 @@ function drawList(rows, waiting, refused, away, awayFix, past, locked, day) {
   if (!rows.length) { box.appendChild(listDiv('empty', past ? 'Nothing saved on this day.' : 'Nothing saved yet today.')); return; }
   var flash = state.flash && Date.now() < state.flash.until ? state.flash.id : null;
   rows.forEach(function (v) {
-    var f = v.fields || {}, parts = listParts(f);
+    var f = v.fields || {}, parts = listParts(f, v.xrows);
     var row = document.createElement('div');
     row.className = 'entry' + (flash && v.id === flash ? ' new' : '') + (armedId === v.id ? ' armed' : '');
     row.setAttribute('data-id', v.id);
@@ -6129,6 +6551,8 @@ function renderIntraday() {
                                                         : !dr.workout.rt && dr.workout.kind === c.getAttribute('data-name'));     // 035
     c.classList.toggle('on', on);
     c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (c.id !== 'wk-extra' && (c.getAttribute('data-rt') || c.getAttribute('data-name') === MADE_UP)) c.hidden = !on;     // 041 (D332)
+    else if (c.getAttribute('data-name') === MY_EX) c.hidden = !on && !exChoiceOk();                                    // 041: not with an empty list
   });
   var rl = el('running');
   var rt = rl;                      // the line's words (028: Open sits beside it, in #runbox)
@@ -6158,7 +6582,7 @@ function renderIntraday() {
     var pzE2 = pauseEnd(r, wkOf(r));
     rt.textContent = dr.endTick
       ? (pzE2 !== null && !dr.edited ? 'The workout ends at ' + hmAt(pzE2) + ', when you paused, when you tap Save'
-                          : (r.kind === 'Walk' ? 'The walk' : 'The workout') + ' ends at the time at the top when you tap Save') + (mn ? ', with its ' + movesCount(mn) : '') +
+                          : (r.kind === 'Walk' ? 'The walk' : 'The workout') + ' ends at the time at the top when you tap Save') + (mn ? ', with its ' + movesCount(mn) : '') + (r.kind === MY_EX && xStarted(wkOf(r)) ? ', with its ' + xCount(xStarted(wkOf(r))) : '') +
         (rleft ? '; ' + movesCount(rleft) + ' not done will be left out' : '') + '.'
       : r.kind === 'Walk' ? 'Walk started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + '. Tap End walk when you finish.'
       : pz ? runName(r.kind) + ' paused since ' + whenOf(dateStr(new Date(pz)), timeStr(new Date(pz)), dateStr(new Date())) +
@@ -6166,6 +6590,8 @@ function renderIntraday() {
              '. Tap Open to resume or end it.'
       : rpl ? runName(r.kind) + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + ', ' + (rpl.length - rleft) + ' of ' + rpl.length + ' done' +
               '. Tap Open to tap through it; End workout when you finish.'
+      : r.kind === MY_EX ? r.kind + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) +
+                           (xStarted(wkOf(r)) ? ', ' + xCount(xStarted(wkOf(r))) + ' so far' : '') + '. Tap Open for your exercises; End workout when you finish.'     // 041
       : runName(r.kind) + ' started ' + whenOf(r.startDate, r.startTime, dateStr(new Date())) + (mn ? ', ' + movesCount(mn) + ' so far' : '') +
         '. Tap Open to add your moves; End workout when you finish.';
   } else if (state.running) {
@@ -6402,6 +6828,11 @@ function buildButtons() {
       if (!kind) return;
       if (kind === 'Walk' && fixOn('Intraday') && fixHasMoves()) { showNote('This workout has moves, so it can’t be changed to a walk.'); return; }     // 028-3 (Agent AE, N5)
       if (kind === 'Walk' && fixOn('Intraday') && fixHasBreaks()) { showNote('This workout has breaks, so it can’t be changed to a walk.'); return; }     // 033-2 (AJ F1)
+      if (kind !== MY_EX && fixOn('Intraday') && fixHasXs()) { showNote('This workout has exercises started, so it can’t be changed to another kind.'); return; }     // 041
+      if (kind !== MY_EX && fixOn('Intraday') && state.fix.orig['Workout'] === MY_EX && state.fix.orig['Workout ended'] !== undefined) {     // 041-3 (AR W2)
+        showNote('A My Exercises workout that has ended can’t be changed to another kind.'); return;
+      }
+      if (kind === MY_EX && fixOn('Intraday') && (fixHasMoves() || fixHasBreaks())) { showNote('This workout has moves, so it can’t be changed to My Exercises.'); return; }     // 041
       touch();
       if (!idr().workout) idr().workout = { kind: null };
       idr().workout.kind = kind;
@@ -7236,7 +7667,7 @@ function start() {
       buildUsualChoices();
       render();
       loadRoutines().then(function () { render(); });                  // routines under Workout (035)
-      loadExercises();                                                  // his exercise list (040)
+      loadExercises().then(function () { render(); });                  // his exercise list (040); the Workout choices (041)
       askToKeepStorage();
       if (state.noStorage || missed.length) showUnread(true);
       // A link arriving is taken even then: applyLink reads the stored link itself (Q37).
